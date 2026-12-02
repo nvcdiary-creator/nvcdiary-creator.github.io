@@ -1,19 +1,18 @@
 import React, { useState } from 'react';
 import { CheckCircle2, Save } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
-import { NVC_DEPARTMENTS, SCHEMA_LIMITS } from '../types';
+import { SCHEMA_LIMITS } from '../types';
 
 export const ProfileSettingsView: React.FC = () => {
   const { profile, supervisors, updateUserProfile } = useAuth();
   const [name, setName] = useState(profile?.name || '');
   const [designation, setDesignation] = useState(profile?.designation || '');
-  const [department, setDepartment] = useState(profile?.department || NVC_DEPARTMENTS[0]);
-  const [supervisorId, setSupervisorId] = useState(profile?.supervisorId || '');
   const [saving, setSaving] = useState(false);
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   if (!profile) return null;
+  const assignedSupervisor = supervisors.find((supervisor) => supervisor.uid === profile.supervisorId);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -30,8 +29,6 @@ export const ProfileSettingsView: React.FC = () => {
       await updateUserProfile({
         name,
         designation,
-        department,
-        supervisorId,
       });
       setSavedMsg('तपाईंको प्रोफाइल विवरण सफलतापूर्वक अद्यावधिक गरियो।');
     } catch (err) {
@@ -46,7 +43,7 @@ export const ProfileSettingsView: React.FC = () => {
       <div>
         <h2 className="text-xl font-bold text-slate-900">प्रोफाइल तथा पद विवरण</h2>
         <p className="mt-1 text-sm text-slate-600">
-          आफ्नो नाम, पद, महाशाखा तथा सुपरीवेक्षक विवरण यहाँबाट अद्यावधिक गर्न सकिन्छ।
+          आफ्नो नाम र पद यहाँबाट अद्यावधिक गर्न सकिन्छ। शाखा र सुपरीवेक्षक प्रशासनले तोक्छ।
         </p>
       </div>
 
@@ -108,48 +105,21 @@ export const ProfileSettingsView: React.FC = () => {
           </div>
 
           <div>
-            <label htmlFor="prof-dept" className="block text-xs font-semibold text-slate-700 mb-1.5">
-              महाशाखा / शाखा *
-            </label>
-            <select
-              id="prof-dept"
-              value={department}
-              onChange={(e) => setDepartment(e.target.value)}
-              className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:border-[#1e3a8a]"
-            >
-              {NVC_DEPARTMENTS.map((d) => (
-                <option key={d} value={d}>
-                  {d}
-                </option>
-              ))}
-            </select>
+            <p className="block text-xs font-semibold text-slate-700 mb-1.5">शाखा</p>
+            <div className="w-full px-3.5 py-2.5 text-sm border border-slate-200 rounded-lg bg-slate-50 text-slate-700">
+              {profile.department}
+            </div>
           </div>
         </div>
 
         {profile.role === 'employee' && (
           <div>
-            <label htmlFor="prof-sup" className="block text-xs font-semibold text-slate-700 mb-1.5">
-              सुपरीवेक्षक छनोट
-            </label>
-            <select
-              id="prof-sup"
-              value={supervisorId}
-              disabled={Boolean(profile.supervisorId)}
-              onChange={(e) => setSupervisorId(e.target.value)}
-              className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-lg bg-white disabled:bg-slate-100 disabled:text-slate-600 focus:outline-none focus:border-[#1e3a8a]"
-            >
-              <option value="">-- सुपरीवेक्षक तोकिएको छैन --</option>
-              {supervisors.map((sup) => (
-                <option key={sup.uid} value={sup.uid}>
-                  {sup.name} — {sup.designation} ({sup.department})
-                </option>
-              ))}
-            </select>
-            {profile.supervisorId && (
-              <p className="mt-1.5 text-[11px] text-slate-500">
-                सुरक्षा नीतिका कारण एक पटक तोकिएको सुपरीवेक्षक कर्मचारी स्वयंले परिवर्तन गर्न मिल्दैन।
-              </p>
-            )}
+            <p className="block text-xs font-semibold text-slate-700 mb-1.5">शाखा प्रमुख / सुपरीवेक्षक</p>
+            <div className="w-full px-3.5 py-2.5 text-sm border border-slate-200 rounded-lg bg-slate-50 text-slate-700">
+              {assignedSupervisor
+                ? `${assignedSupervisor.name} — ${assignedSupervisor.designation}`
+                : 'प्रशासनबाट तोकिएको सुपरीवेक्षक विवरण उपलब्ध छैन; प्रशासनलाई सम्पर्क गर्नुहोस्.'}
+            </div>
           </div>
         )}
 

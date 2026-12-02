@@ -12,6 +12,41 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidBranch(department) {
+      return department in [
+        'प्रशासन योजना तथा अनुगमन शाखा',
+        'सूचना सङ्कलन तथा उजुरी व्यवस्थापन शाखा',
+        'उजुरी छानविन तथा अन्वेषण शाखा',
+        'सम्पत्ति विवरण तथा अनुगमन शाखा',
+        'निर्णय कार्यान्वयन तथा अभिलेख व्यवस्थापन शाखा',
+        'कानूनी राय तथा परामर्श शाखा'
+      ];
+    }
+
+    function isBranchHead(supervisorId, department) {
+      return isValidId(supervisorId)
+        && isValidBranch(department)
+        && exists(/databases/$(database)/documents/users/$(supervisorId))
+        && get(/databases/$(database)/documents/users/$(supervisorId)).data.role == 'supervisor'
+        && get(/databases/$(database)/documents/users/$(supervisorId)).data.department == department
+        && exists(/databases/$(database)/documents/supervisors_directory/$(supervisorId))
+        && get(/databases/$(database)/documents/supervisors_directory/$(supervisorId)).data.department == department;
+    }
+
+    function hasMappedBranchHead(supervisorId, department) {
+      return isBranchHead(supervisorId, department)
+        && exists(/databases/$(database)/documents/branch_supervisors/$(department))
+        && get(/databases/$(database)/documents/branch_supervisors/$(department)).data.department == department
+        && get(/databases/$(database)/documents/branch_supervisors/$(department)).data.supervisorId == supervisorId;
+    }
+
+    function isValidBranchSupervisorAssignment(data, department) {
+      return data.keys().hasAll(['department', 'supervisorId'])
+        && data.keys().hasOnly(['department', 'supervisorId'])
+        && data.department == department
+        && isBranchHead(data.supervisorId, department);
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -133,11 +168,12 @@ service cloud.firestore {
         && isVerifiedUser()
         && isOwner(userId)
         && isValidUserProfile(incoming(), userId)
+        && incoming().role == 'employee'
+        && hasMappedBranchHead(incoming().supervisorId, incoming().department)
         && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
-        && (incoming().supervisorId == '' || exists(/databases/$(database)/documents/supervisors_directory/$(incoming().supervisorId)));
+        && incoming().updatedAt == request.time;
 
-      // role परिवर्तन गर्न नमिल्ने, supervisorId तोकिसकेपछि परिवर्तन गर्न नमिल्ने
+      // शाखा र सुपरीवेक्षक Admin-managed छन्; self-service बाट परिवर्तन गर्न मिल्दैन
       allow update: if isValidId(userId)
         && isVerifiedUser()
         && isValidUserProfile(incoming(), userId)
@@ -149,11 +185,9 @@ service cloud.firestore {
           (
             isOwner(userId)
             && incoming().role == existing().role
-            && (
-              incoming().supervisorId == existing().supervisorId ||
-              (existing().supervisorId == '' && exists(/databases/$(database)/documents/supervisors_directory/$(incoming().supervisorId)))
-            )
-            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'designation', 'supervisorId', 'department', 'updatedAt'])
+            && incoming().supervisorId == existing().supervisorId
+            && incoming().department == existing().department
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'designation', 'updatedAt'])
           )
         );
 
@@ -177,11 +211,23 @@ service cloud.firestore {
         && isOwner(supervisorId)
         && isValidSupervisorDirectory(incoming(), supervisorId)
         && incoming().uid == existing().uid
+        && incoming().department == existing().department
         && incoming().updatedAt == request.time
         && get(/databases/$(database)/documents/users/$(supervisorId)).data.role == 'supervisor'
-        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'designation', 'department', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'designation', 'updatedAt']);
 
       allow delete: if isValidId(supervisorId) && isAdmin();
+    }
+
+    // --- Collection: branch_supervisors ---
+    match /branch_supervisors/{department} {
+      allow get, list: if isSignedIn();
+
+      allow create, update: if isAdmin()
+        && isValidBranch(department)
+        && isValidBranchSupervisorAssignment(incoming(), department);
+
+      allow delete: if isAdmin() && isValidBranch(department);
     }
 
     // --- Collection: task_templates ---

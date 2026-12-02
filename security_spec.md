@@ -6,9 +6,12 @@
 3. **Supervisor Scoped Visibility & Approval**: A supervisor (`users/{uid}.role == 'supervisor'`) can only read/list `work_logs` and `users` documents where `supervisorId == request.auth.uid`, and can only update `work_logs` from `status: 'submitted'` to `status: 'reviewed'`.
 4. **Submission Locking (Terminal/Protected States)**: Once a `work_logs` entry moves from `'draft'` to `'submitted'`, the employee cannot edit or delete it. Once `'reviewed'`, it is terminally locked against all non-admin mutations.
 5. **Immutable Identity & Temporal Integrity**: `uid`, `userId`, and `createdAt` are immutable after creation; `createdAt` and `updatedAt` must match `request.time`.
-6. **Supervisor Directory Isolation**: `users` contains personal profile assignments and is never blanket-readable; `supervisors_directory` exposes only non-PII work directory metadata (`uid, name, designation, department`) for supervisor selection.
+6. **Admin-Managed Branch Heads**: Only an admin provisions users with the `supervisor` role and writes `/branch_supervisors/{department}` mappings. A mapping is valid only when its supervisor profile and directory entry identify the same branch.
+7. **Automatic Branch Assignment**: An employee selects one of the six configured branches at first sign-in. Their `supervisorId` must match that branch's approved mapping; signup is denied until the mapping exists.
+8. **Immutable Branch Assignment**: Employees cannot change their branch or supervisor through profile settings. Transfers and branch-head changes are admin-managed.
+9. **Supervisor Directory Isolation**: `users` contains personal profile assignments and is never blanket-readable; `supervisors_directory` exposes only non-PII work directory metadata (`uid, name, designation, department`).
 
-## 2. The "Dirty Dozen" Adversarial Payloads (Must Return PERMISSION_DENIED)
+## 2. Adversarial Payloads (Must Return PERMISSION_DENIED)
 1. **Unauthenticated Write**: Create `/work_logs/log1` with `request.auth == null`.
 2. **Identity Spoofing on WorkLog Create**: Authenticated as `empA`, create `/work_logs/log2` with `userId: "empB"`.
 3. **Cross-Employee Query**: Authenticated as `empA`, `list /work_logs` querying `where("userId", "==", "empB")`.
@@ -21,3 +24,22 @@
 10. **Employee Self-Approving Work Log**: Authenticated as `empA`, update `/work_logs/log4` changing `status` to `'reviewed'`.
 11. **Non-Assigned Supervisor Approval**: Authenticated as `supB` (`supB != log.supervisorId`), update `/work_logs/log4` changing `status` to `'reviewed'`.
 12. **Timestamp Forgery**: Authenticated as `empA`, create `/work_logs/log5` with `createdAt: "2020-01-01T00:00:00Z"` instead of `serverTimestamp()`.
+13. **Self-Appoint Supervisor During Signup**: Authenticated as a new user, create `/users/{uid}` with `role: "supervisor"`.
+14. **Unmapped Branch Signup**: Create an employee profile with a `supervisorId` that does not match the admin-managed mapping for the selected branch.
+15. **Unauthorized Branch Mapping**: A non-admin creates or changes `/branch_supervisors/{department}`.
+16. **Employee Branch Transfer**: An employee updates their own profile to change `department` or `supervisorId`.
+
+## 3. Admin Branch-Head Setup
+
+For each branch, the admin first has the branch head sign in once so their Firebase Authentication UID exists. In Firestore, the admin provisions `users/{uid}` with `role: "supervisor"`, `supervisorId: ""`, the exact branch name in `department`, and the required profile timestamps. The admin also creates the matching `supervisors_directory/{uid}` entry with `uid`, `name`, `designation`, `department`, and `updatedAt`.
+
+Finally, the admin creates `/branch_supervisors/{department}` with exactly these string fields:
+
+```json
+{
+  "department": "प्रशासन योजना तथा अनुगमन शाखा",
+  "supervisorId": "FIREBASE_AUTH_UID"
+}
+```
+
+The Firestore document ID must be the same exact branch name as `department`. Repeat for the six branches in `src/types.ts`. A branch without a mapping intentionally blocks employee onboarding.

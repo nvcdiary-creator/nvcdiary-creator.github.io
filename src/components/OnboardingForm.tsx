@@ -1,19 +1,26 @@
 import React, { useState } from 'react';
-import { Building2, LogOut, Shield, UserCheck } from 'lucide-react';
+import { Building2, LogOut } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
-import { NVC_DEPARTMENTS, UserRole } from '../types';
+import { NVC_DEPARTMENTS } from '../types';
 import { NepalEmblem } from './NepalEmblem';
 
 export const OnboardingForm: React.FC = () => {
-  const { firebaseUser, supervisors, createInitialProfile, signOut } = useAuth();
+  const {
+    firebaseUser,
+    supervisors,
+    branchSupervisorIds,
+    branchAssignmentsLoading,
+    createInitialProfile,
+    signOut,
+  } = useAuth();
 
   const [name, setName] = useState(firebaseUser?.displayName || '');
   const [designation, setDesignation] = useState('');
-  const [department, setDepartment] = useState<string>(NVC_DEPARTMENTS[0]);
-  const [role, setRole] = useState<UserRole>('employee');
-  const [supervisorId, setSupervisorId] = useState('');
+  const [department, setDepartment] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const assignedSupervisorId = branchSupervisorIds[department] || '';
+  const assignedSupervisor = supervisors.find((supervisor) => supervisor.uid === assignedSupervisorId);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -23,14 +30,16 @@ export const OnboardingForm: React.FC = () => {
       setError('कृपया पूरा नाम, पद र महाशाखा/शाखा अनिवार्य रूपमा भर्नुहोस्।');
       return;
     }
+    if (branchAssignmentsLoading || !assignedSupervisorId) {
+      setError('यस शाखाको सुपरीवेक्षक Admin बाट तोकिएको छैन। कृपया प्रशासनलाई सम्पर्क गर्नुहोस्।');
+      return;
+    }
 
     setSubmitting(true);
     try {
       await createInitialProfile({
         name,
         designation,
-        role,
-        supervisorId: role === 'employee' ? supervisorId : '',
         department,
       });
     } catch (err) {
@@ -73,10 +82,10 @@ export const OnboardingForm: React.FC = () => {
           className="max-w-xl w-full bg-white border border-slate-200 rounded-xl p-6 sm:p-8"
         >
           <h2 className="text-xl font-bold text-slate-900">
-            कर्मचारी / सुपरीवेक्षक प्रोफाइल सेटअप
+            कर्मचारी प्रोफाइल सेटअप
           </h2>
           <p className="mt-1.5 text-sm text-slate-600">
-            पहिलो पटक प्रवेश गर्नुभएकोमा स्वागत छ। डायरी प्रयोग गर्न आफ्नो आधिकारिक विवरण र भूमिका
+            पहिलो पटक प्रवेश गर्नुभएकोमा स्वागत छ। डायरी प्रयोग गर्न आफ्नो आधिकारिक विवरण र शाखा
             निश्चित गर्नुहोस्।
           </p>
 
@@ -87,46 +96,6 @@ export const OnboardingForm: React.FC = () => {
           )}
 
           <div className="mt-6 space-y-5">
-            {/* Role Selector */}
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-2">
-                तपाईंको भूमिका छान्नुहोस् *
-              </label>
-              <div className="grid grid-cols-2 gap-3">
-                <button
-                  type="button"
-                  onClick={() => setRole('employee')}
-                  className={`flex items-center gap-2.5 p-3.5 rounded-lg border text-left transition-colors ${
-                    role === 'employee'
-                      ? 'border-[#1e3a8a] bg-blue-50/70 text-[#1e3a8a]'
-                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                  }`}
-                >
-                  <UserCheck className="w-5 h-5 shrink-0" />
-                  <div>
-                    <p className="text-sm font-semibold">कर्मचारी</p>
-                    <p className="text-[11px] text-slate-500">Employee · दैनिक कार्य अभिलेख</p>
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setRole('supervisor')}
-                  className={`flex items-center gap-2.5 p-3.5 rounded-lg border text-left transition-colors ${
-                    role === 'supervisor'
-                      ? 'border-[#1e3a8a] bg-blue-50/70 text-[#1e3a8a]'
-                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                  }`}
-                >
-                  <Shield className="w-5 h-5 shrink-0" />
-                  <div>
-                    <p className="text-sm font-semibold">सुपरीवेक्षक</p>
-                    <p className="text-[11px] text-slate-500">Supervisor · टोली समीक्षा र स्वीकृति</p>
-                  </div>
-                </button>
-              </div>
-            </div>
-
             <div>
               <label htmlFor="onb-name" className="block text-xs font-semibold text-slate-700 mb-1.5">
                 पूरा नाम *
@@ -162,16 +131,18 @@ export const OnboardingForm: React.FC = () => {
 
               <div>
                 <label htmlFor="onb-dept" className="block text-xs font-semibold text-slate-700 mb-1.5">
-                  महाशाखा / शाखा *
+                  शाखा *
                 </label>
                 <div className="relative">
                   <Building2 className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <select
                     id="onb-dept"
+                    required
                     value={department}
                     onChange={(e) => setDepartment(e.target.value)}
                     className="w-full pl-9 pr-3 py-2.5 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:border-[#1e3a8a]"
                   >
+                    <option value="">शाखा छान्नुहोस्</option>
                     {NVC_DEPARTMENTS.map((dept) => (
                       <option key={dept} value={dept}>
                         {dept}
@@ -182,39 +153,25 @@ export const OnboardingForm: React.FC = () => {
               </div>
             </div>
 
-            {role === 'employee' && (
-              <div>
-                <label htmlFor="onb-sup" className="block text-xs font-semibold text-slate-700 mb-1.5">
-                  सुपरीवेक्षक छान्नुहोस् (प्रमाणीकरणका लागि)
-                </label>
-                <select
-                  id="onb-sup"
-                  value={supervisorId}
-                  onChange={(e) => setSupervisorId(e.target.value)}
-                  className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:border-[#1e3a8a]"
-                >
-                  <option value="">
-                    {supervisors.length > 0
-                      ? 'सुपरीवेक्षक छान्नुहोस् (वा पछि प्रोफाइलबाट तोक्नुहोस्)'
-                      : 'हाल कुनै सुपरीवेक्षक दर्ता भएका छैनन् (पछि प्रोफाइलबाट तोक्नुहोस्)'}
-                  </option>
-                  {supervisors.map((sup) => (
-                    <option key={sup.uid} value={sup.uid}>
-                      {sup.name} — {sup.designation} ({sup.department})
-                    </option>
-                  ))}
-                </select>
-                <p className="mt-1.5 text-[11px] text-slate-500">
-                  तपाईंले पेश गर्नुभएको दैनिक तथा साप्ताहिक कार्य विवरण छनोट गरिएको सुपरीवेक्षकले मात्र
-                  हेर्न र स्वीकृत गर्न सक्नुहुनेछ।
-                </p>
+            <div>
+              <p className="block text-xs font-semibold text-slate-700 mb-1.5">
+                शाखा प्रमुख / सुपरीवेक्षक
+              </p>
+              <div className="w-full px-3.5 py-2.5 text-sm border border-slate-200 rounded-lg bg-slate-50 text-slate-700">
+                {branchAssignmentsLoading
+                  ? 'शाखा प्रमुख सूची लोड हुँदैछ...'
+                  : assignedSupervisor
+                    ? `${assignedSupervisor.name} — ${assignedSupervisor.designation}`
+                    : assignedSupervisorId
+                      ? 'यस शाखाको प्रमुख तोकिएको छ।'
+                      : 'यस शाखाको प्रमुख Admin ले तोकेपछि मात्र दर्ता गर्न सकिन्छ।'}
               </div>
-            )}
+            </div>
           </div>
 
           <button
             type="submit"
-            disabled={submitting}
+            disabled={submitting || branchAssignmentsLoading || !assignedSupervisorId}
             className="mt-7 w-full py-2.5 px-5 bg-[#1e3a8a] hover:bg-blue-900 disabled:opacity-60 text-white text-sm font-semibold rounded-lg transition-colors cursor-pointer"
           >
             {submitting ? 'सुरक्षित गरिँदैछ...' : 'प्रोफाइल सुरक्षित गरी अघि बढ्नुहोस्'}

@@ -47,7 +47,7 @@
     },
     "SupervisorDirectoryEntry": {
       "title": "SupervisorDirectoryEntry",
-      "description": "Public internal office directory entry for supervisors so employees can select their reporting supervisor.",
+      "description": "Public internal office directory entry for admin-provisioned branch heads.",
       "type": "object",
       "properties": {
         "uid": {
@@ -77,6 +77,31 @@
         }
       },
       "required": ["uid", "name", "designation", "department", "updatedAt"]
+    },
+    "BranchSupervisorAssignment": {
+      "title": "BranchSupervisorAssignment",
+      "description": "Admin-managed mapping from an approved branch to its supervisor account.",
+      "type": "object",
+      "properties": {
+        "department": {
+          "type": "string",
+          "enum": [
+            "प्रशासन योजना तथा अनुगमन शाखा",
+            "सूचना सङ्कलन तथा उजुरी व्यवस्थापन शाखा",
+            "उजुरी छानविन तथा अन्वेषण शाखा",
+            "सम्पत्ति विवरण तथा अनुगमन शाखा",
+            "निर्णय कार्यान्वयन तथा अभिलेख व्यवस्थापन शाखा",
+            "कानूनी राय तथा परामर्श शाखा"
+          ]
+        },
+        "supervisorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        }
+      },
+      "required": ["department", "supervisorId"]
     },
     "TaskTemplate": {
       "title": "TaskTemplate",
@@ -224,7 +249,11 @@
     },
     "/supervisors_directory/{supervisorId}": {
       "schema": { "$ref": "#/entities/SupervisorDirectoryEntry" },
-      "description": "Directory of supervisors so employees can select their reporting supervisor."
+      "description": "Non-PII directory of admin-provisioned branch heads."
+    },
+    "/branch_supervisors/{department}": {
+      "schema": { "$ref": "#/entities/BranchSupervisorAssignment" },
+      "description": "Admin-managed mapping from each branch to its approved supervisor UID."
     },
     "/task_templates/{templateId}": {
       "schema": { "$ref": "#/entities/TaskTemplate" },

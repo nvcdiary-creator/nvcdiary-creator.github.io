@@ -13,12 +13,12 @@ export const TASK_CATEGORIES = [
 ] as const;
 
 export const NVC_DEPARTMENTS = [
-  'प्रशासन तथा जनशक्ति महाशाखा',
-  'अनुसन्धान तथा छानबिन महाशाखा',
-  'प्राविधिक परीक्षण महाशाखा',
-  'नीति, योजना तथा अनुगमन महाशाखा',
-  'सम्पत्ति विवरण अनुगमन शाखा',
-  'सूचना प्रविधि तथा अभिलेख शाखा',
+  'प्रशासन योजना तथा अनुगमन शाखा',
+  'सूचना सङ्कलन तथा उजुरी व्यवस्थापन शाखा',
+  'उजुरी छानविन तथा अन्वेषण शाखा',
+  'सम्पत्ति विवरण तथा अनुगमन शाखा',
+  'निर्णय कार्यान्वयन तथा अभिलेख व्यवस्थापन शाखा',
+  'कानूनी राय तथा परामर्श शाखा',
 ] as const;
 
 /**
@@ -58,6 +58,11 @@ export interface SupervisorDirectoryEntry {
   designation: string;
   department: string;
   updatedAt?: Timestamp;
+}
+
+export interface BranchSupervisorAssignment {
+  department: string;
+  supervisorId: string;
 }
 
 export interface TaskTemplate {

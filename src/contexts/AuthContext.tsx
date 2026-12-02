@@ -20,10 +20,11 @@ import {
   handleFirestoreError,
 } from '../firebase';
 import {
+  BranchSupervisorAssignment,
   SCHEMA_LIMITS,
   SupervisorDirectoryEntry,
   UserProfile,
-  UserRole,
+  NVC_DEPARTMENTS,
   sanitizeString,
 } from '../types';
 
@@ -31,6 +32,8 @@ interface AuthContextValue {
   firebaseUser: User | null;
   profile: UserProfile | null;
   supervisors: SupervisorDirectoryEntry[];
+  branchSupervisorIds: Record<string, string>;
+  branchAssignmentsLoading: boolean;
   authLoading: boolean;
   profileLoading: boolean;
   authError: string | null;
@@ -39,15 +42,11 @@ interface AuthContextValue {
   createInitialProfile: (input: {
     name: string;
     designation: string;
-    role: UserRole;
-    supervisorId: string;
     department: string;
   }) => Promise<void>;
   updateUserProfile: (input: {
     name: string;
     designation: string;
-    supervisorId: string;
-    department: string;
   }) => Promise<void>;
 }
 
@@ -57,6 +56,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [supervisors, setSupervisors] = useState<SupervisorDirectoryEntry[]>([]);
+  const [branchSupervisorIds, setBranchSupervisorIds] = useState<Record<string, string>>({});
+  const [branchAssignmentsLoading, setBranchAssignmentsLoading] = useState(true);
   const [authLoading, setAuthLoading] = useState(true);
   const [profileLoading, setProfileLoading] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
@@ -76,7 +77,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   // Listen to current user's profile and supervisors directory when authenticated
   useEffect(() => {
-    if (!firebaseUser) return;
+    if (!firebaseUser) {
+      setSupervisors([]);
+      setBranchSupervisorIds({});
+      setBranchAssignmentsLoading(false);
+      return;
+    }
+
+    setBranchAssignmentsLoading(true);
 
     setProfileLoading(true);
     const userDocPath = `users/${firebaseUser.uid}`;
@@ -109,9 +117,27 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     );
 
+    const unsubBranchAssignments = onSnapshot(
+      collection(db, 'branch_supervisors'),
+      (snap) => {
+        const assignments: Record<string, string> = {};
+        snap.docs.forEach((branchDoc) => {
+          const assignment = branchDoc.data() as BranchSupervisorAssignment;
+          assignments[assignment.department] = assignment.supervisorId;
+        });
+        setBranchSupervisorIds(assignments);
+        setBranchAssignmentsLoading(false);
+      },
+      (error) => {
+        setBranchAssignmentsLoading(false);
+        handleFirestoreError(error, OperationType.LIST, 'branch_supervisors');
+      }
+    );
+
     return () => {
       unsubProfile();
       unsubSupervisors();
+      unsubBranchAssignments();
     };
   }, [firebaseUser]);
 
@@ -136,11 +162,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const createInitialProfile = async (input: {
     name: string;
     designation: string;
-    role: UserRole;
-    supervisorId: string;
     department: string;
   }) => {
     if (!firebaseUser) throw new Error('प्रयोगकर्ता प्रमाणित छैन।');
+    if (!NVC_DEPARTMENTS.some((department) => department === input.department)) {
+      throw new Error('कृपया सूचीबाट मान्य शाखा छान्नुहोस्।');
+    }
+
+    const supervisorId = branchSupervisorIds[input.department];
+    if (!supervisorId) {
+      throw new Error('यस शाखाको सुपरीवेक्षक Admin बाट तोकिएको छैन। कृपया प्रशासनलाई सम्पर्क गर्नुहोस्।');
+    }
 
     const uid = firebaseUser.uid;
     const cleanName = sanitizeString(input.name, SCHEMA_LIMITS.NAME_MAX_LEN);
@@ -152,10 +184,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       input.department,
       SCHEMA_LIMITS.DEPARTMENT_MAX_LEN
     );
-    const cleanSupervisorId =
-      input.role === 'supervisor'
-        ? ''
-        : sanitizeString(input.supervisorId, SCHEMA_LIMITS.ID_MAX_LEN);
+    const cleanSupervisorId = sanitizeString(supervisorId, SCHEMA_LIMITS.ID_MAX_LEN);
 
     const batch = writeBatch(db);
     const userRef = doc(db, 'users', uid);
@@ -164,23 +193,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       uid,
       name: cleanName,
       designation: cleanDesignation,
-      role: input.role,
+      role: 'employee',
       supervisorId: cleanSupervisorId,
       department: cleanDepartment,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
-
-    if (input.role === 'supervisor') {
-      const supRef = doc(db, 'supervisors_directory', uid);
-      batch.set(supRef, {
-        uid,
-        name: cleanName,
-        designation: cleanDesignation,
-        department: cleanDepartment,
-        updatedAt: serverTimestamp(),
-      });
-    }
 
     try {
       await batch.commit();
@@ -192,8 +210,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const updateUserProfile = async (input: {
     name: string;
     designation: string;
-    supervisorId: string;
-    department: string;
   }) => {
     if (!firebaseUser || !profile) throw new Error('प्रोफाइल उपलब्ध छैन।');
 
@@ -203,23 +219,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       input.designation,
       SCHEMA_LIMITS.DESIGNATION_MAX_LEN
     );
-    const cleanDepartment = sanitizeString(
-      input.department,
-      SCHEMA_LIMITS.DEPARTMENT_MAX_LEN
-    );
-    const cleanSupervisorId =
-      profile.role === 'supervisor'
-        ? ''
-        : sanitizeString(input.supervisorId, SCHEMA_LIMITS.ID_MAX_LEN);
-
     const batch = writeBatch(db);
     const userRef = doc(db, 'users', uid);
 
     batch.update(userRef, {
       name: cleanName,
       designation: cleanDesignation,
-      supervisorId: cleanSupervisorId,
-      department: cleanDepartment,
       updatedAt: serverTimestamp(),
     });
 
@@ -228,7 +233,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       batch.update(supRef, {
         name: cleanName,
         designation: cleanDesignation,
-        department: cleanDepartment,
         updatedAt: serverTimestamp(),
       });
     }
@@ -246,6 +250,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         firebaseUser,
         profile,
         supervisors,
+        branchSupervisorIds,
+        branchAssignmentsLoading,
         authLoading,
         profileLoading,
         authError,

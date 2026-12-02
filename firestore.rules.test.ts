@@ -6,7 +6,7 @@
 export interface DirtyDozenCase {
   id: number;
   name: string;
-  collection: 'users' | 'task_templates' | 'work_logs' | 'supervisors_directory';
+  collection: 'users' | 'task_templates' | 'work_logs' | 'supervisors_directory' | 'branch_supervisors';
   operation: 'create' | 'update' | 'get' | 'list' | 'delete';
   expectedOutcome: 'PERMISSION_DENIED';
   guardRule: string;
@@ -121,5 +121,41 @@ export const DIRTY_DOZEN_CASES: DirtyDozenCase[] = [
     expectedOutcome: 'PERMISSION_DENIED',
     guardRule: 'incoming().createdAt == request.time',
     samplePayload: { createdAt: '2020-01-01T00:00:00Z' },
+  },
+  {
+    id: 13,
+    name: 'Self-Appoint Supervisor During Signup',
+    collection: 'users',
+    operation: 'create',
+    expectedOutcome: 'PERMISSION_DENIED',
+    guardRule: "incoming().role == 'employee'",
+    samplePayload: { role: 'supervisor' },
+  },
+  {
+    id: 14,
+    name: 'Create Employee Without Mapped Branch Head',
+    collection: 'users',
+    operation: 'create',
+    expectedOutcome: 'PERMISSION_DENIED',
+    guardRule: 'hasMappedBranchHead(incoming().supervisorId, incoming().department)',
+    samplePayload: { department: 'प्रशासन योजना तथा अनुगमन शाखा', supervisorId: 'otherHead' },
+  },
+  {
+    id: 15,
+    name: 'Non-Admin Branch Supervisor Mapping',
+    collection: 'branch_supervisors',
+    operation: 'update',
+    expectedOutcome: 'PERMISSION_DENIED',
+    guardRule: 'isAdmin()',
+    samplePayload: { department: 'प्रशासन योजना तथा अनुगमन शाखा', supervisorId: 'supA' },
+  },
+  {
+    id: 16,
+    name: 'Employee Changes Assigned Branch',
+    collection: 'users',
+    operation: 'update',
+    expectedOutcome: 'PERMISSION_DENIED',
+    guardRule: 'incoming().department == existing().department && incoming().supervisorId == existing().supervisorId',
+    samplePayload: { department: 'कानूनी राय तथा परामर्श शाखा', supervisorId: 'supB' },
   },
 ];
