@@ -51,12 +51,12 @@ export const LoginScreen: React.FC = () => {
                 National Vigilance Centre · Singha Durbar, Kathmandu
               </p>
               <h2 className="mt-3 text-2xl sm:text-3xl font-bold leading-snug text-balance">
-                कर्मचारी कार्यबोझ विश्लेषण तथा दैनिक कार्य सम्पादन प्रणाली
+                कर्मचारी कार्यबोझ विश्लेषण तथा दैनिक कार्य सम्पादन डायरी
               </h2>
               <p className="mt-4 text-sm text-blue-100 leading-relaxed">
                 राष्ट्रिय सतर्कता केन्द्र अन्तर्गतका कर्मचारी तथा सुपरीवेक्षकहरूले दैनिक कार्य सूची,
                 सम्पादित कार्य विवरण, समय खर्च र कार्यबोझ विश्लेषण विक्रम संवत् (वि.सं.) पात्रोका
-                आधारमा अभिलेख तथा प्रमाणीकरण गर्ने आधिकारिक प्रणाली।
+                आधारमा अभिलेख तथा प्रमाणीकरण गर्ने आधिकारिक डायरी।
               </p>
             </div>
 
@@ -89,7 +89,7 @@ export const LoginScreen: React.FC = () => {
           <div className="lg:col-span-5 p-8 sm:p-10 flex flex-col justify-center bg-white">
             <div className="flex items-center gap-2 text-[#1e3a8a]">
               <ShieldCheck className="w-5 h-5" />
-              <span className="text-sm font-semibold">सुरक्षित प्रणाली प्रवेश</span>
+              <span className="text-sm font-semibold">सुरक्षित डायरी प्रवेश</span>
             </div>
 
             <h3 className="mt-3 text-xl font-bold text-slate-900">

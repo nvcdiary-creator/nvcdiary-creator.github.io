@@ -54,7 +54,7 @@ export class ErrorBoundary extends React.Component<
               </div>
               <div className="min-w-0 flex-1">
                 <h2 className="text-base font-semibold text-slate-900">
-                  प्रणालीमा त्रुटि देखियो
+                  डायरीमा त्रुटि देखियो
                 </h2>
                 <p className="mt-1 text-sm text-slate-600 leading-relaxed break-words">
                   {friendlyMsg}
