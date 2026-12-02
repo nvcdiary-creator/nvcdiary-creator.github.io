@@ -1,0 +1,6 @@
+{
+  "name": "राष्ट्रिय सतर्कता केन्द्र — कार्यबोझ विश्लेषण प्रणाली",
+  "description": "National Vigilance Centre Employee Workload Tracking & Analysis System with Native Bikram Sambat Calendar",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

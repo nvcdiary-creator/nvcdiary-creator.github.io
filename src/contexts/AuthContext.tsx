@@ -1,0 +1,269 @@
+import React, { createContext, useContext, useEffect, useState } from 'react';
+import {
+  User,
+  onAuthStateChanged,
+  signInWithPopup,
+  signOut as firebaseSignOut,
+} from 'firebase/auth';
+import {
+  collection,
+  doc,
+  onSnapshot,
+  serverTimestamp,
+  writeBatch,
+} from 'firebase/firestore';
+import {
+  OperationType,
+  auth,
+  db,
+  googleProvider,
+  handleFirestoreError,
+} from '../firebase';
+import {
+  SCHEMA_LIMITS,
+  SupervisorDirectoryEntry,
+  UserProfile,
+  UserRole,
+  sanitizeString,
+} from '../types';
+
+interface AuthContextValue {
+  firebaseUser: User | null;
+  profile: UserProfile | null;
+  supervisors: SupervisorDirectoryEntry[];
+  authLoading: boolean;
+  profileLoading: boolean;
+  authError: string | null;
+  signInWithGoogle: () => Promise<void>;
+  signOut: () => Promise<void>;
+  createInitialProfile: (input: {
+    name: string;
+    designation: string;
+    role: UserRole;
+    supervisorId: string;
+    department: string;
+  }) => Promise<void>;
+  updateUserProfile: (input: {
+    name: string;
+    designation: string;
+    supervisorId: string;
+    department: string;
+  }) => Promise<void>;
+}
+
+const AuthContext = createContext<AuthContextValue | null>(null);
+
+export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [supervisors, setSupervisors] = useState<SupervisorDirectoryEntry[]>([]);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [profileLoading, setProfileLoading] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (user) => {
+      setFirebaseUser(user);
+      setAuthLoading(false);
+      if (!user) {
+        setProfile(null);
+        setSupervisors([]);
+        setProfileLoading(false);
+      }
+    });
+    return () => unsub();
+  }, []);
+
+  // Listen to current user's profile and supervisors directory when authenticated
+  useEffect(() => {
+    if (!firebaseUser) return;
+
+    setProfileLoading(true);
+    const userDocPath = `users/${firebaseUser.uid}`;
+    const unsubProfile = onSnapshot(
+      doc(db, 'users', firebaseUser.uid),
+      (snap) => {
+        if (snap.exists()) {
+          setProfile(snap.data() as UserProfile);
+        } else {
+          setProfile(null);
+        }
+        setProfileLoading(false);
+      },
+      (error) => {
+        setProfileLoading(false);
+        handleFirestoreError(error, OperationType.GET, userDocPath);
+      }
+    );
+
+    const unsubSupervisors = onSnapshot(
+      collection(db, 'supervisors_directory'),
+      (snap) => {
+        const list = snap.docs
+          .map((d) => d.data() as SupervisorDirectoryEntry)
+          .sort((a, b) => a.name.localeCompare(b.name));
+        setSupervisors(list);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, 'supervisors_directory');
+      }
+    );
+
+    return () => {
+      unsubProfile();
+      unsubSupervisors();
+    };
+  }, [firebaseUser]);
+
+  const signInWithGoogle = async () => {
+    setAuthError(null);
+    try {
+      await signInWithPopup(auth, googleProvider);
+    } catch (error) {
+      const msg =
+        error instanceof Error
+          ? error.message
+          : 'Google लग-इन प्रक्रियामा त्रुटि देखियो।';
+      setAuthError(msg);
+    }
+  };
+
+  const signOut = async () => {
+    setAuthError(null);
+    await firebaseSignOut(auth);
+  };
+
+  const createInitialProfile = async (input: {
+    name: string;
+    designation: string;
+    role: UserRole;
+    supervisorId: string;
+    department: string;
+  }) => {
+    if (!firebaseUser) throw new Error('प्रयोगकर्ता प्रमाणित छैन।');
+
+    const uid = firebaseUser.uid;
+    const cleanName = sanitizeString(input.name, SCHEMA_LIMITS.NAME_MAX_LEN);
+    const cleanDesignation = sanitizeString(
+      input.designation,
+      SCHEMA_LIMITS.DESIGNATION_MAX_LEN
+    );
+    const cleanDepartment = sanitizeString(
+      input.department,
+      SCHEMA_LIMITS.DEPARTMENT_MAX_LEN
+    );
+    const cleanSupervisorId =
+      input.role === 'supervisor'
+        ? ''
+        : sanitizeString(input.supervisorId, SCHEMA_LIMITS.ID_MAX_LEN);
+
+    const batch = writeBatch(db);
+    const userRef = doc(db, 'users', uid);
+
+    batch.set(userRef, {
+      uid,
+      name: cleanName,
+      designation: cleanDesignation,
+      role: input.role,
+      supervisorId: cleanSupervisorId,
+      department: cleanDepartment,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    if (input.role === 'supervisor') {
+      const supRef = doc(db, 'supervisors_directory', uid);
+      batch.set(supRef, {
+        uid,
+        name: cleanName,
+        designation: cleanDesignation,
+        department: cleanDepartment,
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    try {
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, `users/${uid}`);
+    }
+  };
+
+  const updateUserProfile = async (input: {
+    name: string;
+    designation: string;
+    supervisorId: string;
+    department: string;
+  }) => {
+    if (!firebaseUser || !profile) throw new Error('प्रोफाइल उपलब्ध छैन।');
+
+    const uid = firebaseUser.uid;
+    const cleanName = sanitizeString(input.name, SCHEMA_LIMITS.NAME_MAX_LEN);
+    const cleanDesignation = sanitizeString(
+      input.designation,
+      SCHEMA_LIMITS.DESIGNATION_MAX_LEN
+    );
+    const cleanDepartment = sanitizeString(
+      input.department,
+      SCHEMA_LIMITS.DEPARTMENT_MAX_LEN
+    );
+    const cleanSupervisorId =
+      profile.role === 'supervisor'
+        ? ''
+        : sanitizeString(input.supervisorId, SCHEMA_LIMITS.ID_MAX_LEN);
+
+    const batch = writeBatch(db);
+    const userRef = doc(db, 'users', uid);
+
+    batch.update(userRef, {
+      name: cleanName,
+      designation: cleanDesignation,
+      supervisorId: cleanSupervisorId,
+      department: cleanDepartment,
+      updatedAt: serverTimestamp(),
+    });
+
+    if (profile.role === 'supervisor') {
+      const supRef = doc(db, 'supervisors_directory', uid);
+      batch.update(supRef, {
+        name: cleanName,
+        designation: cleanDesignation,
+        department: cleanDepartment,
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    try {
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `users/${uid}`);
+    }
+  };
+
+  return (
+    <AuthContext.Provider
+      value={{
+        firebaseUser,
+        profile,
+        supervisors,
+        authLoading,
+        profileLoading,
+        authError,
+        signInWithGoogle,
+        signOut,
+        createInitialProfile,
+        updateUserProfile,
+      }}
+    >
+      {children}
+    </AuthContext.Provider>
+  );
+};
+
+export function useAuth(): AuthContextValue {
+  const ctx = useContext(AuthContext);
+  if (!ctx) {
+    throw new Error('useAuth must be used inside AuthProvider');
+  }
+  return ctx;
+}

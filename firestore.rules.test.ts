@@ -1,0 +1,125 @@
+/**
+ * Phase 0: Security Rules Invariant & Dirty Dozen Verification Matrix
+ * Documents the expected PERMISSION_DENIED outcomes for adversarial payloads.
+ */
+
+export interface DirtyDozenCase {
+  id: number;
+  name: string;
+  collection: 'users' | 'task_templates' | 'work_logs' | 'supervisors_directory';
+  operation: 'create' | 'update' | 'get' | 'list' | 'delete';
+  expectedOutcome: 'PERMISSION_DENIED';
+  guardRule: string;
+  samplePayload: Record<string, unknown>;
+}
+
+export const DIRTY_DOZEN_CASES: DirtyDozenCase[] = [
+  {
+    id: 1,
+    name: 'Unauthenticated Write',
+    collection: 'work_logs',
+    operation: 'create',
+    expectedOutcome: 'PERMISSION_DENIED',
+    guardRule: 'isVerifiedUser()',
+    samplePayload: { id: 'log_1', userId: 'empA', taskTitle: 'Test' },
+  },
+  {
+    id: 2,
+    name: 'Identity Spoofing on WorkLog Create',
+    collection: 'work_logs',
+    operation: 'create',
+    expectedOutcome: 'PERMISSION_DENIED',
+    guardRule: 'incoming().userId == request.auth.uid',
+    samplePayload: { id: 'log_2', userId: 'empB', bsDate: '2083-08-15', bsYearMonth: '2083-08' },
+  },
+  {
+    id: 3,
+    name: 'Cross-Employee Query',
+    collection: 'work_logs',
+    operation: 'list',
+    expectedOutcome: 'PERMISSION_DENIED',
+    guardRule: 'resource.data.userId == request.auth.uid || resource.data.supervisorId == request.auth.uid',
+    samplePayload: { queryUserId: 'empB' },
+  },
+  {
+    id: 4,
+    name: 'Blanket User Scrape',
+    collection: 'users',
+    operation: 'list',
+    expectedOutcome: 'PERMISSION_DENIED',
+    guardRule: 'resource.data.uid == request.auth.uid || resource.data.supervisorId == request.auth.uid',
+    samplePayload: { query: 'all_users' },
+  },
+  {
+    id: 5,
+    name: 'Self-Role Escalation on Update',
+    collection: 'users',
+    operation: 'update',
+    expectedOutcome: 'PERMISSION_DENIED',
+    guardRule: 'incoming().role == existing().role && affectedKeys().hasOnly([...])',
+    samplePayload: { role: 'supervisor' },
+  },
+  {
+    id: 6,
+    name: 'Shadow Ghost Field Injection',
+    collection: 'task_templates',
+    operation: 'create',
+    expectedOutcome: 'PERMISSION_DENIED',
+    guardRule: 'data.keys().hasOnly([...])',
+    samplePayload: { id: 'tpl_1', userId: 'empA', taskTitle: 'Task', category: 'Admin', isAdminApproved: true },
+  },
+  {
+    id: 7,
+    name: 'ID Poisoning',
+    collection: 'work_logs',
+    operation: 'create',
+    expectedOutcome: 'PERMISSION_DENIED',
+    guardRule: 'isValidId(logId)',
+    samplePayload: { id: 'bad$id_' + 'a'.repeat(150) },
+  },
+  {
+    id: 8,
+    name: 'Invalid BS Date Format',
+    collection: 'work_logs',
+    operation: 'create',
+    expectedOutcome: 'PERMISSION_DENIED',
+    guardRule: "data.bsDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') && data.bsDate[0:7] == data.bsYearMonth",
+    samplePayload: { bsDate: '2026/12/01', bsYearMonth: '2083-08' },
+  },
+  {
+    id: 9,
+    name: 'Editing Submitted Work Log',
+    collection: 'work_logs',
+    operation: 'update',
+    expectedOutcome: 'PERMISSION_DENIED',
+    guardRule: "existing().status == 'draft'",
+    samplePayload: { timeSpentMinutes: 120 },
+  },
+  {
+    id: 10,
+    name: 'Employee Self-Approving Work Log',
+    collection: 'work_logs',
+    operation: 'update',
+    expectedOutcome: 'PERMISSION_DENIED',
+    guardRule: "existing().supervisorId == request.auth.uid && isSupervisorUser() && incoming().status == 'reviewed'",
+    samplePayload: { status: 'reviewed', reviewedBy: 'empA' },
+  },
+  {
+    id: 11,
+    name: 'Non-Assigned Supervisor Approval',
+    collection: 'work_logs',
+    operation: 'update',
+    expectedOutcome: 'PERMISSION_DENIED',
+    guardRule: 'existing().supervisorId == request.auth.uid',
+    samplePayload: { status: 'reviewed', reviewedBy: 'supB' },
+  },
+  {
+    id: 12,
+    name: 'Timestamp Forgery',
+    collection: 'work_logs',
+    operation: 'create',
+    expectedOutcome: 'PERMISSION_DENIED',
+    guardRule: 'incoming().createdAt == request.time',
+    samplePayload: { createdAt: '2020-01-01T00:00:00Z' },
+  },
+];
