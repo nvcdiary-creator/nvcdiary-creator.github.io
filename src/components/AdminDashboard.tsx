@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Bar,
   BarChart,
@@ -11,10 +11,16 @@ import {
 import { ClipboardCheck, Clock3, Users } from 'lucide-react';
 import { UserProfile, WorkLog } from '../types';
 import {
+  BS_MAX_YEAR,
+  BS_MIN_YEAR,
+  NEPALI_MONTHS,
   formatBsDisplay,
+  formatBsYearMonth,
   formatDurationNepali,
+  getBsMonthRange,
   getBsWeekRange,
   getTodayBs,
+  pad2,
   toNepaliDigits,
 } from '../utils/nepaliCalendar';
 import { NepaliDatePicker } from './NepaliDatePicker';
@@ -36,17 +42,21 @@ interface WorkloadRow {
   teamSize: number;
 }
 
+type DateScope = 'today' | 'week' | 'month' | 'custom_month' | 'all';
+
 export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   users,
   logs,
   loading,
   adminUid,
 }) => {
-  const [anchorBsDate, setAnchorBsDate] = useState(getTodayBs);
-  const { start: weekStart, end: weekEnd } = useMemo(
-    () => getBsWeekRange(anchorBsDate),
-    [anchorBsDate]
-  );
+  const todayBs = useMemo(() => getTodayBs(), []);
+  const [dateScope, setDateScope] = useState<DateScope>('month');
+  const [anchorBsDate, setAnchorBsDate] = useState(todayBs);
+  const [customYear, setCustomYear] = useState(Number(todayBs.slice(0, 4)));
+  const [customMonth, setCustomMonth] = useState(Number(todayBs.slice(5, 7)));
+  const [selectedSupervisorId, setSelectedSupervisorId] = useState('all');
+  const [selectedEmployeeId, setSelectedEmployeeId] = useState('all');
 
   const organizationUsers = useMemo(
     () => users.filter((user) => user.uid !== adminUid),
@@ -60,18 +70,92 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     () => organizationUsers.filter((user) => user.role === 'supervisor'),
     [organizationUsers]
   );
-  const weeklyLogs = useMemo(
-    () => logs.filter((log) => log.bsDate >= weekStart && log.bsDate <= weekEnd),
-    [logs, weekStart, weekEnd]
+  const employeesForSupervisor = useMemo(
+    () =>
+      selectedSupervisorId === 'all'
+        ? employees
+        : employees.filter((employee) => employee.supervisorId === selectedSupervisorId),
+    [employees, selectedSupervisorId]
+  );
+  const years = useMemo(
+    () => Array.from({ length: BS_MAX_YEAR - BS_MIN_YEAR + 1 }, (_, index) => BS_MIN_YEAR + index),
+    []
   );
 
+  useEffect(() => {
+    if (
+      selectedEmployeeId !== 'all' &&
+      !employeesForSupervisor.some((employee) => employee.uid === selectedEmployeeId)
+    ) {
+      setSelectedEmployeeId('all');
+    }
+  }, [employeesForSupervisor, selectedEmployeeId]);
+
+  const scopedLogs = useMemo(() => {
+    const weekRange = getBsWeekRange(anchorBsDate);
+    const monthRange = getBsMonthRange(anchorBsDate);
+    const customYearMonth = `${customYear}-${pad2(customMonth)}`;
+
+    return logs.filter((log) => {
+      if (dateScope === 'today' && log.bsDate !== anchorBsDate) return false;
+      if (
+        dateScope === 'week' &&
+        (log.bsDate < weekRange.start || log.bsDate > weekRange.end)
+      ) {
+        return false;
+      }
+      if (dateScope === 'month' && log.bsYearMonth !== monthRange.yearMonth) return false;
+      if (dateScope === 'custom_month' && log.bsYearMonth !== customYearMonth) return false;
+      if (selectedSupervisorId !== 'all' && log.supervisorId !== selectedSupervisorId) {
+        return false;
+      }
+      if (selectedEmployeeId !== 'all' && log.userId !== selectedEmployeeId) return false;
+      return true;
+    });
+  }, [
+    logs,
+    dateScope,
+    anchorBsDate,
+    customYear,
+    customMonth,
+    selectedSupervisorId,
+    selectedEmployeeId,
+  ]);
+
+  const visibleUsers = useMemo(() => {
+    if (selectedEmployeeId !== 'all') {
+      const employee = employees.find((user) => user.uid === selectedEmployeeId);
+      const assignedSupervisor = supervisors.find(
+        (user) => user.uid === employee?.supervisorId
+      );
+      return [assignedSupervisor, employee].filter(
+        (user): user is UserProfile => Boolean(user)
+      );
+    }
+    if (selectedSupervisorId !== 'all') {
+      const supervisor = supervisors.find((user) => user.uid === selectedSupervisorId);
+      return [
+        supervisor,
+        ...employeesForSupervisor,
+      ].filter((user): user is UserProfile => Boolean(user));
+    }
+    return organizationUsers;
+  }, [
+    selectedEmployeeId,
+    selectedSupervisorId,
+    employees,
+    employeesForSupervisor,
+    supervisors,
+    organizationUsers,
+  ]);
+
   const workloadRows = useMemo<WorkloadRow[]>(() => {
-    return organizationUsers
+    return visibleUsers
       .map((user) => {
         const userLogs =
           user.role === 'supervisor'
-            ? weeklyLogs.filter((log) => log.supervisorId === user.uid)
-            : weeklyLogs.filter((log) => log.userId === user.uid);
+            ? scopedLogs.filter((log) => log.supervisorId === user.uid)
+            : scopedLogs.filter((log) => log.userId === user.uid);
         return {
           user,
           taskCount: userLogs.length,
@@ -85,28 +169,28 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         };
       })
       .sort((a, b) => b.totalMinutes - a.totalMinutes || a.user.name.localeCompare(b.user.name));
-  }, [organizationUsers, weeklyLogs, employees]);
+  }, [visibleUsers, scopedLogs, employees]);
 
   const statItems: StatCardItem[] = useMemo(() => {
-    const totalMinutes = weeklyLogs.reduce((sum, log) => sum + log.timeSpentMinutes, 0);
-    const pendingCount = weeklyLogs.filter((log) => log.status === 'submitted').length;
+    const totalMinutes = scopedLogs.reduce((sum, log) => sum + log.timeSpentMinutes, 0);
+    const pendingCount = scopedLogs.filter((log) => log.status === 'submitted').length;
     return [
       {
         label: 'कर्मचारी',
-        value: `${toNepaliDigits(employees.length)} जना`,
-        detail: 'दर्ता भएका कर्मचारी',
+        value: `${toNepaliDigits(visibleUsers.filter((user) => user.role === 'employee').length)} जना`,
+        detail: 'छनोटमा रहेका कर्मचारी',
         emphasis: 'navy',
       },
       {
         label: 'सुपरीवेक्षक',
-        value: `${toNepaliDigits(supervisors.length)} जना`,
-        detail: 'दर्ता भएका सुपरीवेक्षक',
+        value: `${toNepaliDigits(visibleUsers.filter((user) => user.role === 'supervisor').length)} जना`,
+        detail: 'छनोटमा रहेका सुपरीवेक्षक',
         emphasis: 'default',
       },
       {
-        label: 'यस हप्ताको कार्यभार',
+        label: 'छनोट अवधिको कार्यभार',
         value: `${toNepaliDigits((totalMinutes / 60).toFixed(1))} घण्टा`,
-        detail: `${toNepaliDigits(weeklyLogs.length)} अभिलेख · ${formatDurationNepali(totalMinutes)}`,
+        detail: `${toNepaliDigits(scopedLogs.length)} अभिलेख · ${formatDurationNepali(totalMinutes)}`,
         emphasis: 'crimson',
       },
       {
@@ -116,7 +200,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         emphasis: pendingCount ? 'amber' : 'emerald',
       },
     ];
-  }, [employees.length, supervisors.length, weeklyLogs]);
+  }, [visibleUsers, scopedLogs]);
 
   const chartData = useMemo(
     () =>
@@ -130,24 +214,149 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         })),
     [workloadRows]
   );
+  const periodLabel =
+    dateScope === 'today'
+      ? formatBsDisplay(anchorBsDate)
+      : dateScope === 'week'
+        ? `${formatBsDisplay(getBsWeekRange(anchorBsDate).start)} देखि ${formatBsDisplay(
+            getBsWeekRange(anchorBsDate).end
+          )}`
+        : dateScope === 'month'
+          ? formatBsYearMonth(getBsMonthRange(anchorBsDate).yearMonth)
+          : dateScope === 'custom_month'
+            ? formatBsYearMonth(`${customYear}-${pad2(customMonth)}`)
+            : 'सबै अवधि';
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+      <div>
         <div>
           <h2 className="text-xl font-bold text-slate-900">समग्र कार्यबोझ ड्यासबोर्ड</h2>
           <p className="mt-1 text-sm text-slate-600">
-            सबै कर्मचारी तथा सुपरीवेक्षकको साप्ताहिक कार्य विवरण
+            अवधि, सुपरीवेक्षक र कर्मचारी छानेर कार्यबोझ विश्लेषण गर्नुहोस्।
           </p>
-        </div>
-        <div className="w-full sm:w-60">
-          <NepaliDatePicker value={anchorBsDate} onChange={setAnchorBsDate} />
         </div>
       </div>
 
-      <p className="text-xs text-slate-500 tabular-nums">
-        अवधि: {formatBsDisplay(weekStart)} देखि {formatBsDisplay(weekEnd)} सम्म
-      </p>
+      <section className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4">
+        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+          <div className="inline-flex flex-wrap p-1 bg-slate-100 rounded-lg gap-1">
+            {(
+              [
+                { id: 'today', label: 'आज' },
+                { id: 'week', label: 'यो हप्ता' },
+                { id: 'month', label: 'यो महिना' },
+                { id: 'custom_month', label: 'नेपाली महिना छान्नुहोस्' },
+                { id: 'all', label: 'सबै अवधि' },
+              ] as const
+            ).map((scope) => (
+              <button
+                key={scope.id}
+                type="button"
+                onClick={() => setDateScope(scope.id)}
+                className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                  dateScope === scope.id
+                    ? 'bg-white text-[#1e3a8a] shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {scope.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            {(dateScope === 'today' || dateScope === 'week' || dateScope === 'month') && (
+              <div className="w-56">
+                <NepaliDatePicker value={anchorBsDate} onChange={setAnchorBsDate} />
+              </div>
+            )}
+            {dateScope === 'custom_month' && (
+              <div className="flex items-center gap-2">
+                <select
+                  aria-label="नेपाली वर्ष"
+                  value={customYear}
+                  onChange={(event) => setCustomYear(Number(event.target.value))}
+                  className="px-3 py-2 text-xs font-semibold border border-slate-300 rounded-lg bg-white tabular-nums"
+                >
+                  {years.map((year) => (
+                    <option key={year} value={year}>
+                      {toNepaliDigits(year)}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  aria-label="नेपाली महिना"
+                  value={customMonth}
+                  onChange={(event) => setCustomMonth(Number(event.target.value))}
+                  className="px-3 py-2 text-xs font-semibold border border-slate-300 rounded-lg bg-white"
+                >
+                  {NEPALI_MONTHS.map((month, index) => (
+                    <option key={month} value={index + 1}>
+                      {month}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-3 border-t border-slate-100">
+          <div>
+            <label
+              htmlFor="admin-supervisor-filter"
+              className="block text-[11px] font-medium text-slate-500 mb-1"
+            >
+              सुपरीवेक्षक छान्नुहोस्
+            </label>
+            <select
+              id="admin-supervisor-filter"
+              value={selectedSupervisorId}
+              onChange={(event) => {
+                setSelectedSupervisorId(event.target.value);
+                setSelectedEmployeeId('all');
+              }}
+              className="w-full px-3 py-2 text-xs font-medium border border-slate-300 rounded-lg bg-white focus:outline-none focus:border-[#1e3a8a]"
+            >
+              <option value="all">
+                सबै सुपरीवेक्षक ({toNepaliDigits(supervisors.length)})
+              </option>
+              {supervisors.map((supervisor) => (
+                <option key={supervisor.uid} value={supervisor.uid}>
+                  {supervisor.name} ({supervisor.department})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label
+              htmlFor="admin-employee-filter"
+              className="block text-[11px] font-medium text-slate-500 mb-1"
+            >
+              कर्मचारी / User छान्नुहोस्
+            </label>
+            <select
+              id="admin-employee-filter"
+              value={selectedEmployeeId}
+              onChange={(event) => setSelectedEmployeeId(event.target.value)}
+              className="w-full px-3 py-2 text-xs font-medium border border-slate-300 rounded-lg bg-white focus:outline-none focus:border-[#1e3a8a]"
+            >
+              <option value="all">
+                सबै मातहत कर्मचारी ({toNepaliDigits(employeesForSupervisor.length)})
+              </option>
+              {employeesForSupervisor.map((employee) => (
+                <option key={employee.uid} value={employee.uid}>
+                  {employee.name} ({employee.designation})
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+      </section>
+
+      <p className="text-xs text-slate-500 tabular-nums">छनोट गरिएको अवधि: {periodLabel}</p>
 
       <StatGrid items={statItems} />
 
