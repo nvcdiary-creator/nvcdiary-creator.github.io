@@ -444,7 +444,7 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
             <div>
               <h3 className="text-sm font-semibold text-slate-900">
-                कर्मचारी अनुसार कार्यबोझ तुलना (सूचीकृत बनाम अन्य कार्य)
+                कर्मचारी अनुसार कार्यबोझ तुलना (सूचीकृत Vs अन्य कार्य)
               </h3>
               <p className="text-xs text-slate-500">
                 {dateScope === 'custom_month'

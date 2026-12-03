@@ -52,11 +52,11 @@ export async function addStarterTaskTemplates(userId: string): Promise<void> {
     },
     {
       taskTitle: 'प्राप्त उजुरी तथा निवेदनहरूको प्रारम्भिक छानबिन र फाइल व्यवस्थापन',
-      category: 'अनुसन्धान तथा छानबिन',
+      category: 'छानविन तथा अन्वेषण',
     },
     {
       taskTitle: 'विकास निर्माण तथा सार्वजनिक सेवा अनुगमन प्रतिवेदन तयारी',
-      category: 'प्राविधिक परीक्षण',
+      category: 'अनुगमन तथा निगरानी',
     },
     {
       taskTitle: 'दैनिक कार्य प्रगति तथा मासिक विवरण संकलन',

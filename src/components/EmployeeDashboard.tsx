@@ -87,7 +87,7 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
         emphasis: 'default',
       },
       {
-        label: 'सूचीकृत बनाम अन्य कार्य',
+        label: 'सूचीकृत Vs अन्य कार्य',
         value: `${toNepaliDigits(listedPct)}% सूचीकृत`,
         detail: `सूचीकृत: ${toNepaliDigits(listedCount)} · अन्य: ${toNepaliDigits(otherCount)}`,
         emphasis: 'crimson',
@@ -250,7 +250,7 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
         {/* Listed vs Other Pie Chart */}
         <div className="lg:col-span-4 bg-white border border-slate-200 rounded-xl p-5 flex flex-col">
           <h3 className="text-sm font-semibold text-slate-900">
-            सूचीकृत बनाम अन्य कार्य अनुपात
+            सूचीकृत Vs अन्य कार्य अनुपात
           </h3>
           <p className="text-xs text-slate-500">यस हप्तामा खर्च गरिएको समयका आधारमा</p>
 
