@@ -35,6 +35,8 @@ interface AuthContextValue {
   branchSupervisorIds: Record<string, string>;
   branchAssignmentsLoading: boolean;
   authLoading: boolean;
+  adminLoading: boolean;
+  isAdmin: boolean;
   profileLoading: boolean;
   authError: string | null;
   signInWithGoogle: () => Promise<void>;
@@ -59,6 +61,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [branchSupervisorIds, setBranchSupervisorIds] = useState<Record<string, string>>({});
   const [branchAssignmentsLoading, setBranchAssignmentsLoading] = useState(true);
   const [authLoading, setAuthLoading] = useState(true);
+  const [adminLoading, setAdminLoading] = useState(true);
+  const [isAdmin, setIsAdmin] = useState(false);
   const [profileLoading, setProfileLoading] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
@@ -66,14 +70,48 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const unsub = onAuthStateChanged(auth, (user) => {
       setFirebaseUser(user);
       setAuthLoading(false);
+      setAdminLoading(Boolean(user));
       if (!user) {
         setProfile(null);
         setSupervisors([]);
+        setIsAdmin(false);
         setProfileLoading(false);
       }
     });
     return () => unsub();
   }, []);
+
+  useEffect(() => {
+    if (!firebaseUser) {
+      setIsAdmin(false);
+      setAdminLoading(false);
+      return;
+    }
+
+    if (
+      firebaseUser.emailVerified &&
+      firebaseUser.email === 'nvcdiary@gmail.com'
+    ) {
+      setIsAdmin(true);
+      setAdminLoading(false);
+      return;
+    }
+
+    setAdminLoading(true);
+    const unsubscribe = onSnapshot(
+      doc(db, 'admins', firebaseUser.uid),
+      (snapshot) => {
+        setIsAdmin(firebaseUser.emailVerified && snapshot.exists());
+        setAdminLoading(false);
+      },
+      (error) => {
+        setAdminLoading(false);
+        handleFirestoreError(error, OperationType.GET, `admins/${firebaseUser.uid}`);
+      }
+    );
+
+    return () => unsubscribe();
+  }, [firebaseUser]);
 
   // Listen to current user's profile and supervisors directory when authenticated
   useEffect(() => {
@@ -253,6 +291,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         branchSupervisorIds,
         branchAssignmentsLoading,
         authLoading,
+        adminLoading,
+        isAdmin,
         profileLoading,
         authError,
         signInWithGoogle,

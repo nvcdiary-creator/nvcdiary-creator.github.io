@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { collection, onSnapshot, query, where } from 'firebase/firestore';
 import { AppShell, NavTab } from './components/AppShell';
+import { AdminDashboard } from './components/AdminDashboard';
 import { EmployeeDashboard } from './components/EmployeeDashboard';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LoginScreen } from './components/LoginScreen';
@@ -14,17 +15,31 @@ import { OperationType, db, handleFirestoreError } from './firebase';
 import { TaskTemplate, UserProfile, WorkLog } from './types';
 
 const AuthenticatedWorkspace: React.FC = () => {
-  const { firebaseUser, profile, authLoading, profileLoading, signOut } = useAuth();
+  const {
+    firebaseUser,
+    profile,
+    authLoading,
+    adminLoading,
+    isAdmin,
+    profileLoading,
+    signOut,
+  } = useAuth();
 
   const [activeTab, setActiveTab] = useState<NavTab>('emp-dashboard');
   const [templates, setTemplates] = useState<TaskTemplate[]>([]);
   const [employeeLogs, setEmployeeLogs] = useState<WorkLog[]>([]);
   const [subordinates, setSubordinates] = useState<UserProfile[]>([]);
   const [teamLogs, setTeamLogs] = useState<WorkLog[]>([]);
+  const [allUsers, setAllUsers] = useState<UserProfile[]>([]);
+  const [allLogs, setAllLogs] = useState<WorkLog[]>([]);
   const [dataLoading, setDataLoading] = useState(false);
 
-  // Sync default landing tab when role is known
+  // Sync the default landing tab when the user's access level is known.
   useEffect(() => {
+    if (isAdmin) {
+      setActiveTab('admin-overview');
+      return;
+    }
     if (!profile) return;
     setActiveTab((prev) => {
       if (profile.role === 'supervisor' && prev.startsWith('emp-')) {
@@ -33,21 +48,69 @@ const AuthenticatedWorkspace: React.FC = () => {
       if (profile.role === 'employee' && prev.startsWith('sup-')) {
         return 'emp-dashboard';
       }
+      if (prev === 'admin-overview') {
+        return profile.role === 'supervisor' ? 'sup-overview' : 'emp-dashboard';
+      }
       return prev;
     });
-  }, [profile]);
+  }, [profile, isAdmin]);
 
-  // Attach role-specific Firestore listeners ONLY when authenticated & profile exists
+  // Attach only the listeners allowed for the current access level.
   useEffect(() => {
-    if (!firebaseUser || !profile) {
+    if (!firebaseUser || (!profile && !isAdmin)) {
       setTemplates([]);
       setEmployeeLogs([]);
       setSubordinates([]);
       setTeamLogs([]);
+      setAllUsers([]);
+      setAllLogs([]);
       return;
     }
 
     setDataLoading(true);
+
+    if (isAdmin) {
+      let loadedCollections = 0;
+      const markLoaded = () => {
+        loadedCollections += 1;
+        if (loadedCollections === 2) setDataLoading(false);
+      };
+      const unsubscribeUsers = onSnapshot(
+        collection(db, 'users'),
+        (snap) => {
+          setAllUsers(
+            snap.docs
+              .map((item) => item.data() as UserProfile)
+              .sort((a, b) => a.name.localeCompare(b.name))
+          );
+          markLoaded();
+        },
+        (error) => {
+          setDataLoading(false);
+          handleFirestoreError(error, OperationType.LIST, 'users');
+        }
+      );
+      const unsubscribeLogs = onSnapshot(
+        collection(db, 'work_logs'),
+        (snap) => {
+          setAllLogs(snap.docs.map((item) => item.data() as WorkLog));
+          markLoaded();
+        },
+        (error) => {
+          setDataLoading(false);
+          handleFirestoreError(error, OperationType.LIST, 'work_logs');
+        }
+      );
+      return () => {
+        unsubscribeUsers();
+        unsubscribeLogs();
+      };
+    }
+
+    if (!profile) return;
+
+    setAllUsers([]);
+    setAllLogs([]);
 
     if (profile.role === 'employee') {
       const tplQuery = query(
@@ -127,9 +190,9 @@ const AuthenticatedWorkspace: React.FC = () => {
         unsubTeamLogs();
       };
     }
-  }, [firebaseUser, profile]);
+  }, [firebaseUser, profile, isAdmin]);
 
-  if (authLoading || (firebaseUser && profileLoading)) {
+  if (authLoading || (firebaseUser && (profileLoading || adminLoading))) {
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
         <div className="text-center space-y-2">
@@ -144,22 +207,39 @@ const AuthenticatedWorkspace: React.FC = () => {
     return <LoginScreen />;
   }
 
-  if (!profile) {
+  if (!profile && !isAdmin) {
     return <OnboardingForm />;
   }
 
+  const workspaceProfile: UserProfile = profile ?? {
+    uid: firebaseUser.uid,
+    name: firebaseUser.displayName || firebaseUser.email || 'प्रशासक',
+    designation: 'प्रशासक',
+    role: 'employee',
+    supervisorId: '',
+    department: 'प्रशासन',
+  };
+
   return (
     <AppShell
-      profile={profile}
+      profile={workspaceProfile}
       activeTab={activeTab}
       onSelectTab={setActiveTab}
       onSignOut={signOut}
+      isAdmin={isAdmin}
     >
-      {activeTab === 'profile' ? (
+      {isAdmin ? (
+        <AdminDashboard
+          users={allUsers}
+          logs={allLogs}
+          loading={dataLoading}
+          adminUid={firebaseUser.uid}
+        />
+      ) : activeTab === 'profile' ? (
         <ProfileSettingsView />
-      ) : profile.role === 'supervisor' ? (
+      ) : workspaceProfile.role === 'supervisor' ? (
         <SupervisorDashboard
-          supervisor={profile}
+          supervisor={workspaceProfile}
           subordinates={subordinates}
           teamLogs={teamLogs}
           loading={dataLoading}
@@ -167,13 +247,13 @@ const AuthenticatedWorkspace: React.FC = () => {
         />
       ) : activeTab === 'emp-templates' ? (
         <TaskTemplatesView
-          userId={profile.uid}
+          userId={workspaceProfile.uid}
           templates={templates}
           loading={dataLoading}
         />
       ) : activeTab === 'emp-logs' ? (
         <WorkLogView
-          profile={profile}
+          profile={workspaceProfile}
           templates={templates}
           logs={employeeLogs}
           loading={dataLoading}

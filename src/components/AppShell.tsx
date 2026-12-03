@@ -21,6 +21,7 @@ export type NavTab =
   | 'emp-templates'
   | 'sup-overview'
   | 'sup-reviews'
+  | 'admin-overview'
   | 'profile';
 
 interface NavItem {
@@ -35,6 +36,7 @@ interface AppShellProps {
   activeTab: NavTab;
   onSelectTab: (tab: NavTab) => void;
   onSignOut: () => void;
+  isAdmin?: boolean;
   children: React.ReactNode;
 }
 
@@ -43,14 +45,23 @@ export const AppShell: React.FC<AppShellProps> = ({
   activeTab,
   onSelectTab,
   onSignOut,
+  isAdmin = false,
   children,
 }) => {
   const [collapsed, setCollapsed] = useState(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const todayBs = formatBsDisplay(getTodayBs(), { includeWeekday: true });
 
-  const navItems: NavItem[] =
-    profile.role === 'supervisor'
+  const navItems: NavItem[] = isAdmin
+    ? [
+        {
+          id: 'admin-overview',
+          label: 'समग्र कार्यबोझ विश्लेषण',
+          shortLabel: 'समग्र विश्लेषण',
+          icon: BarChart3,
+        },
+      ]
+    : profile.role === 'supervisor'
       ? [
           {
             id: 'sup-overview',
@@ -166,8 +177,11 @@ export const AppShell: React.FC<AppShellProps> = ({
             <div className="px-3 py-2.5 mb-2 rounded-lg bg-white/10">
               <p className="text-xs font-semibold text-white truncate">{profile.name}</p>
               <p className="text-[11px] text-blue-200 truncate">
-                {profile.designation} ·{' '}
-                {profile.role === 'supervisor' ? 'सुपरीवेक्षक' : 'कर्मचारी'}
+                {isAdmin
+                  ? 'Admin'
+                  : `${profile.designation} · ${
+                      profile.role === 'supervisor' ? 'सुपरीवेक्षक' : 'कर्मचारी'
+                    }`}
               </p>
             </div>
           )}
@@ -230,7 +244,7 @@ export const AppShell: React.FC<AppShellProps> = ({
             <div className="p-4 border-b border-white/10 bg-white/5">
               <p className="text-sm font-semibold">{profile.name}</p>
               <p className="text-xs text-blue-200 mt-0.5">
-                {profile.designation} · {profile.department}
+                {isAdmin ? 'प्रशासन' : `${profile.designation} · ${profile.department}`}
               </p>
               <p className="text-[11px] text-amber-300 mt-1.5">{todayBs}</p>
             </div>

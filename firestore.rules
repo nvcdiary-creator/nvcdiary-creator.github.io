@@ -194,6 +194,12 @@ service cloud.firestore {
       allow delete: if isValidId(userId) && isAdmin();
     }
 
+    // Admin membership is provisioned out-of-band; users can only check their own membership.
+    match /admins/{adminId} {
+      allow get: if isOwner(adminId);
+      allow list, create, update, delete: if false;
+    }
+
     // --- Collection: supervisors_directory ---
     match /supervisors_directory/{supervisorId} {
       allow get: if isValidId(supervisorId) && isSignedIn();

@@ -10,6 +10,7 @@
 7. **Automatic Branch Assignment**: An employee selects one of the six configured branches at first sign-in. Their `supervisorId` must match that branch's approved mapping; signup is denied until the mapping exists.
 8. **Immutable Branch Assignment**: Employees cannot change their branch or supervisor through profile settings. Transfers and branch-head changes are admin-managed.
 9. **Supervisor Directory Isolation**: `users` contains personal profile assignments and is never blanket-readable; `supervisors_directory` exposes only non-PII work directory metadata (`uid, name, designation, department`).
+10. **Admin Workload Access**: Verified admins (the configured admin email or a provisioned `/admins/{uid}` membership) may read all user profiles and work logs for the organization-wide workload dashboard. Other users may only check their own admin-membership document; membership changes are provisioned out-of-band.
 
 ## 2. Adversarial Payloads (Must Return PERMISSION_DENIED)
 1. **Unauthenticated Write**: Create `/work_logs/log1` with `request.auth == null`.
@@ -43,3 +44,5 @@ Finally, the admin creates `/branch_supervisors/{department}` with exactly these
 ```
 
 The Firestore document ID must be the same exact branch name as `department`. Repeat for the six branches in `src/types.ts`. A branch without a mapping intentionally blocks employee onboarding.
+
+The verified account `nvcdiary@gmail.com` is the configured initial admin. Additional verified admins are provisioned out-of-band by creating `/admins/{firebaseAuthUid}` in Firestore; the document contents are not used by the app. Admin membership documents cannot be enumerated or changed from the client.

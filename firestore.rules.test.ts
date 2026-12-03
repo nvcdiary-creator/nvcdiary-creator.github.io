@@ -6,7 +6,7 @@
 export interface DirtyDozenCase {
   id: number;
   name: string;
-  collection: 'users' | 'task_templates' | 'work_logs' | 'supervisors_directory' | 'branch_supervisors';
+  collection: 'users' | 'task_templates' | 'work_logs' | 'supervisors_directory' | 'branch_supervisors' | 'admins';
   operation: 'create' | 'update' | 'get' | 'list' | 'delete';
   expectedOutcome: 'PERMISSION_DENIED';
   guardRule: string;
@@ -157,5 +157,14 @@ export const DIRTY_DOZEN_CASES: DirtyDozenCase[] = [
     expectedOutcome: 'PERMISSION_DENIED',
     guardRule: 'incoming().department == existing().department && incoming().supervisorId == existing().supervisorId',
     samplePayload: { department: 'कानूनी राय तथा परामर्श शाखा', supervisorId: 'supB' },
+  },
+  {
+    id: 17,
+    name: 'Non-Admin Admin Membership Enumeration',
+    collection: 'admins',
+    operation: 'list',
+    expectedOutcome: 'PERMISSION_DENIED',
+    guardRule: 'allow list: if false',
+    samplePayload: { query: 'all_admins' },
   },
 ];
