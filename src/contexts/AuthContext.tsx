@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
+import { FirebaseError } from 'firebase/app';
 import {
   User,
   onAuthStateChanged,
@@ -37,6 +38,7 @@ interface AuthContextValue {
   authLoading: boolean;
   adminLoading: boolean;
   isAdmin: boolean;
+  adminError: string | null;
   profileLoading: boolean;
   authError: string | null;
   signInWithGoogle: () => Promise<void>;
@@ -63,6 +65,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [authLoading, setAuthLoading] = useState(true);
   const [adminLoading, setAdminLoading] = useState(true);
   const [isAdmin, setIsAdmin] = useState(false);
+  const [adminError, setAdminError] = useState<string | null>(null);
   const [profileLoading, setProfileLoading] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
@@ -71,6 +74,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setFirebaseUser(user);
       setAuthLoading(false);
       setAdminLoading(Boolean(user));
+      setAdminError(null);
       if (!user) {
         setProfile(null);
         setSupervisors([]);
@@ -85,9 +89,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (!firebaseUser) {
       setIsAdmin(false);
       setAdminLoading(false);
+      setAdminError(null);
       return;
     }
 
+    setAdminError(null);
     if (
       firebaseUser.emailVerified &&
       firebaseUser.email === 'nvcdiary@gmail.com'
@@ -103,9 +109,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       (snapshot) => {
         setIsAdmin(firebaseUser.emailVerified && snapshot.exists());
         setAdminLoading(false);
+        setAdminError(null);
       },
       (error) => {
+        setIsAdmin(false);
         setAdminLoading(false);
+        if (error instanceof FirebaseError && error.code === 'permission-denied') {
+          setAdminError(
+            'प्रशासक सदस्यता जाँच गर्न Firestore बाट अनुमति आएन। Firebase Console मा हालको firestore.rules प्रकाशित गर्नुहोस् र थप Admin का लागि admins/{UID} कागजात राखिएको सुनिश्चित गर्नुहोस्।'
+          );
+          console.warn('Admin membership check denied; publish the current Firestore rules.');
+          return;
+        }
         handleFirestoreError(error, OperationType.GET, `admins/${firebaseUser.uid}`);
       }
     );
@@ -293,6 +308,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         authLoading,
         adminLoading,
         isAdmin,
+        adminError,
         profileLoading,
         authError,
         signInWithGoogle,

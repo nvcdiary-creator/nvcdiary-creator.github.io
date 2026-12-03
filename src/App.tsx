@@ -21,6 +21,7 @@ const AuthenticatedWorkspace: React.FC = () => {
     authLoading,
     adminLoading,
     isAdmin,
+    adminError,
     profileLoading,
     signOut,
   } = useAuth();
@@ -208,7 +209,19 @@ const AuthenticatedWorkspace: React.FC = () => {
   }
 
   if (!profile && !isAdmin) {
-    return <OnboardingForm />;
+    return (
+      <>
+        {adminError && (
+          <div
+            role="alert"
+            className="mx-auto mt-4 max-w-3xl rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900"
+          >
+            {adminError}
+          </div>
+        )}
+        <OnboardingForm />
+      </>
+    );
   }
 
   const workspaceProfile: UserProfile = profile ?? {
@@ -228,6 +241,14 @@ const AuthenticatedWorkspace: React.FC = () => {
       onSignOut={signOut}
       isAdmin={isAdmin}
     >
+      {adminError && (
+        <div
+          role="alert"
+          className="mb-5 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900"
+        >
+          {adminError}
+        </div>
+      )}
       {isAdmin ? (
         <AdminDashboard
           users={allUsers}
