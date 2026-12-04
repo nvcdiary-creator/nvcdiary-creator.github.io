@@ -51,7 +51,7 @@ export const LoginScreen: React.FC = () => {
                 National Vigilance Centre · Singha Durbar, Kathmandu
               </p>
               <h2 className="mt-3 text-2xl sm:text-3xl font-bold leading-snug text-balance">
-                कर्मचारी कार्यबोझ विश्लेषण तथा दैनिक कार्य सम्पादन डायरी
+                दैनिक कार्य सम्पादन डायरी तथा कर्मचारी कार्यबोझ विश्लेषण
               </h2>
               <p className="mt-4 text-sm text-blue-100 leading-relaxed">
                 कर्मचारीहरुको दैनिक कार्य सूची, उजुरी छानविन तथा फर्छ्यौट, सम्पादित कार्य,
@@ -71,7 +71,7 @@ export const LoginScreen: React.FC = () => {
                 <ClipboardList className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
                 <div>
                   <p className="font-semibold text-white">उजुरी तथा कार्य अभिलेख</p>
-                  <p className="mt-0.5 text-blue-200">दैनिक प्राप्त, फर्छ्यौट र कार्य समय</p>
+                  <p className="mt-0.5 text-blue-200">दैनिक उजुरी प्राप्ति, फर्छ्यौट, समय र संख्याको अभिलेख</p>
                 </div>
               </div>
               <div className="flex items-start gap-2.5">
