@@ -2,11 +2,13 @@ import { Timestamp } from 'firebase/firestore';
 
 export type UserRole = 'employee' | 'supervisor';
 export type WorkLogStatus = 'draft' | 'submitted' | 'reviewed';
+export type WorkLogTaskType = 'listed' | 'other' | 'complaint';
 
 export const TASK_CATEGORIES = [
   'नियमित प्रशासनिक',
-  'छानविन तथा अन्वेषण',
-  'अनुगमन तथा निगरानी',
+  'अनुसन्धान तथा छानबिन',
+  'उजुरी छानविन प्रक्रिया',
+  'प्राविधिक परीक्षण',
   'प्रतिवेदन तथा अभिलेख',
   'बैठक तथा समन्वय',
   'अन्य आकस्मिक कार्य',
@@ -19,11 +21,68 @@ export const NVC_DEPARTMENTS = [
   'सम्पत्ति विवरण तथा अनुगमन शाखा',
   'निर्णय कार्यान्वयन तथा अभिलेख व्यवस्थापन शाखा',
   'कानूनी राय तथा परामर्श शाखा',
-  'आर्थिक प्रशासन शाखा',
+] as const;
+
+export const JURISDICTION_TYPES = ['मन्त्रालय', 'निकाय', 'प्रदेश'] as const;
+export type JurisdictionType = (typeof JURISDICTION_TYPES)[number];
+
+export const PRESET_JURISDICTIONS: Record<JurisdictionType, readonly string[]> = {
+  मन्त्रालय: [
+    'प्रधानमन्त्री तथा मन्त्रिपरिषद्को कार्यालय',
+    'अर्थ मन्त्रालय',
+    'उद्योग, वाणिज्य तथा आपूर्ति मन्त्रालय',
+    'ऊर्जा, जलस्रोत तथा सिँचाइ मन्त्रालय',
+    'कानून, न्याय तथा संसदीय मामिला मन्त्रालय',
+    'कृषि तथा पशुपन्छी विकास मन्त्रालय',
+    'खानेपानी मन्त्रालय',
+    'गृह मन्त्रालय',
+    'परराष्ट्र मन्त्रालय',
+    'वन तथा वातावरण मन्त्रालय',
+    'भूमि व्यवस्था, सहकारी तथा गरिबी निवारण मन्त्रालय',
+    'भौतिक पूर्वाधार तथा यातायात मन्त्रालय',
+    'महिला, बालबालिका तथा ज्येष्ठ नागरिक मन्त्रालय',
+    'युवा तथा खेलकुद मन्त्रालय',
+    'रक्षा मन्त्रालय',
+    'शिक्षा, विज्ञान तथा प्रविधि मन्त्रालय',
+    'श्रम, रोजगार तथा सामाजिक सुरक्षा मन्त्रालय',
+    'संस्कृति, पर्यटन तथा नागरिक उड्डयन मन्त्रालय',
+    'सङ्घीय मामिला तथा सामान्य प्रशासन मन्त्रालय',
+    'सञ्चार तथा सूचना प्रविधि मन्त्रालय',
+    'सहरी विकास मन्त्रालय',
+    'स्वास्थ्य तथा जनसङ्ख्या मन्त्रालय',
+  ],
+  प्रदेश: [
+    'कोशी प्रदेश',
+    'मधेश प्रदेश',
+    'बागमती प्रदेश',
+    'गण्डकी प्रदेश',
+    'लुम्बिनी प्रदेश',
+    'कर्णाली प्रदेश',
+    'सुदूरपश्चिम प्रदेश',
+  ],
+  निकाय: [
+    'स्थानीय तह (नगरपालिका / गाउँपालिका)',
+    'सार्वजनिक संस्थान तथा प्राधिकरण',
+    'विकास समिति तथा बोर्ड',
+    'विश्वविद्यालय तथा शैक्षिक संस्था',
+    'सुरक्षा तथा नियामक निकाय',
+    'स्वास्थ्य विज्ञान प्रतिष्ठान तथा अस्पताल',
+  ],
+};
+
+export const COMPLAINT_INVESTIGATION_STAGES = [
+  'उजुरी इन्ट्री गर्ने',
+  'बैठकमा पेश गर्ने',
+  'बैठकको माइन्युट तयार गर्ने',
+  'पत्राचार गर्ने',
+  'जवाफ प्राप्त भएपछि निर्णयका लागि टीप्पणी पेश गर्ने',
+  'निर्णय कार्यान्वयनका लागि लेखी पठाउने',
+  'निर्णय कार्यान्वयनको जानकारी माग गर्ने',
+  'मिसिल अध्ययन तथा अन्य छानविन कार्य',
 ] as const;
 
 /**
- * Validation constants synchronized verbatim with firebase-blueprint.json
+ * Validation constants synchronized verbatim with firebase-blueprint.json & firestore.rules
  */
 export const SCHEMA_LIMITS = {
   ID_MAX_LEN: 128,
@@ -34,12 +93,18 @@ export const SCHEMA_LIMITS = {
   TASK_TITLE_MAX_LEN: 200,
   CATEGORY_MAX_LEN: 80,
   REMARKS_MAX_LEN: 500,
+  JURISDICTION_NAME_MAX_LEN: 160,
+  COMPLAINT_STAGE_MAX_LEN: 120,
   BS_DATE_PATTERN: /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/,
   BS_YEAR_MONTH_PATTERN: /^[0-9]{4}-[0-9]{2}$/,
   QUANTITY_MIN: 1,
   QUANTITY_MAX: 1000,
   MINUTES_MIN: 1,
   MINUTES_MAX: 1440,
+  INITIAL_PENDING_MIN: 0,
+  INITIAL_PENDING_MAX: 100000,
+  COMPLAINT_COUNT_MIN: 0,
+  COMPLAINT_COUNT_MAX: 10000,
 } as const;
 
 export interface UserProfile {
@@ -61,11 +126,6 @@ export interface SupervisorDirectoryEntry {
   updatedAt?: Timestamp;
 }
 
-export interface BranchSupervisorAssignment {
-  department: string;
-  supervisorId: string;
-}
-
 export interface TaskTemplate {
   id: string;
   userId: string;
@@ -84,6 +144,10 @@ export interface WorkLog {
   taskTitle: string;
   category: string;
   isListedTask: boolean;
+  taskType?: WorkLogTaskType;
+  jurisdictionId?: string;
+  jurisdictionName?: string;
+  complaintStage?: string;
   quantity: number;
   timeSpentMinutes: number;
   remarks: string;
@@ -93,6 +157,44 @@ export interface WorkLog {
   supervisorRemarks?: string;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
+}
+
+export interface ComplaintJurisdiction {
+  id: string;
+  userId: string;
+  supervisorId: string;
+  employeeName: string;
+  jurisdictionName: string;
+  jurisdictionType: JurisdictionType;
+  initialPendingCount: number;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface ComplaintDailyLog {
+  id: string;
+  userId: string;
+  supervisorId: string;
+  employeeName: string;
+  jurisdictionId: string;
+  jurisdictionName: string;
+  jurisdictionType: JurisdictionType;
+  bsDate: string; // YYYY-MM-DD
+  bsYearMonth: string; // YYYY-MM
+  receivedCount: number;
+  settledCount: number;
+  remarks: string;
+  status: WorkLogStatus;
+  reviewedBy?: string;
+  reviewedAt?: Timestamp;
+  supervisorRemarks?: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export function getEffectiveTaskType(log: WorkLog): WorkLogTaskType {
+  if (log.taskType) return log.taskType;
+  return log.isListedTask ? 'listed' : 'other';
 }
 
 export function generateSafeId(prefix: string): string {

@@ -16,12 +16,16 @@ import {
   updateDraftWorkLog,
 } from '../services/firestoreService';
 import {
+  COMPLAINT_INVESTIGATION_STAGES,
+  ComplaintJurisdiction,
   SCHEMA_LIMITS,
   TASK_CATEGORIES,
   TaskTemplate,
   UserProfile,
   WorkLog,
   WorkLogStatus,
+  WorkLogTaskType,
+  getEffectiveTaskType,
 } from '../types';
 import {
   formatBsDisplay,
@@ -36,9 +40,11 @@ import { NepaliDatePicker } from './NepaliDatePicker';
 interface WorkLogViewProps {
   profile: UserProfile;
   templates: TaskTemplate[];
+  jurisdictions: ComplaintJurisdiction[];
   logs: WorkLog[];
   loading: boolean;
   onNavigateToTemplates: () => void;
+  onNavigateToComplaints: () => void;
 }
 
 type RangeFilter = 'today' | 'week' | 'month' | 'all';
@@ -49,21 +55,33 @@ const STATUS_LABELS: Record<WorkLogStatus, { text: string; colorClass: string }>
   reviewed: { text: 'स्वीकृत (Approved)', colorClass: 'text-emerald-700' },
 };
 
+const TASK_TYPE_LABELS: Record<WorkLogTaskType, string> = {
+  listed: 'सूचीकृत कार्य',
+  complaint: 'उजुरी छानविन कार्य',
+  other: 'अन्य काम',
+};
+
 export const WorkLogView: React.FC<WorkLogViewProps> = ({
   profile,
   templates,
+  jurisdictions,
   logs,
   loading,
   onNavigateToTemplates,
+  onNavigateToComplaints,
 }) => {
   const todayBs = useMemo(() => getTodayBs(), []);
 
   // Form state
   const [bsDate, setBsDate] = useState(todayBs);
-  const [taskMode, setTaskMode] = useState<'listed' | 'other'>(
-    templates.length > 0 ? 'listed' : 'other'
+  const [taskMode, setTaskMode] = useState<WorkLogTaskType>(
+    templates.length > 0 ? 'listed' : 'complaint'
   );
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>('');
+  const [selectedJurisdictionId, setSelectedJurisdictionId] = useState<string>('');
+  const [complaintStage, setComplaintStage] = useState<string>(
+    COMPLAINT_INVESTIGATION_STAGES[0]
+  );
   const [customTitle, setCustomTitle] = useState('');
   const [category, setCategory] = useState<string>(TASK_CATEGORIES[0]);
   const [quantity, setQuantity] = useState<number>(1);
@@ -78,8 +96,19 @@ export const WorkLogView: React.FC<WorkLogViewProps> = ({
 
   // Filter state
   const [rangeFilter, setRangeFilter] = useState<RangeFilter>('week');
+  const [taskTypeFilter, setTaskTypeFilter] = useState<'all' | WorkLogTaskType>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | WorkLogStatus>('all');
   const [searchText, setSearchText] = useState('');
+
+  const effectiveJurisdictionId = useMemo(() => {
+    if (
+      selectedJurisdictionId &&
+      jurisdictions.some((j) => j.id === selectedJurisdictionId)
+    ) {
+      return selectedJurisdictionId;
+    }
+    return jurisdictions[0]?.id || '';
+  }, [selectedJurisdictionId, jurisdictions]);
 
   const handleSelectTemplate = (tplId: string) => {
     setSelectedTemplateId(tplId);
@@ -93,11 +122,12 @@ export const WorkLogView: React.FC<WorkLogViewProps> = ({
     setEditingLogId(null);
     setSelectedTemplateId('');
     setCustomTitle('');
+    setComplaintStage(COMPLAINT_INVESTIGATION_STAGES[0]);
     setQuantity(1);
     setHours(1);
     setMinutes(0);
     setRemarks('');
-    setTaskMode(templates.length > 0 ? 'listed' : 'other');
+    setTaskMode(templates.length > 0 ? 'listed' : 'complaint');
   };
 
   const handleSaveEntry = async (submitImmediately: boolean) => {
@@ -112,15 +142,34 @@ export const WorkLogView: React.FC<WorkLogViewProps> = ({
 
     let finalTitle = '';
     let finalCategory = category;
+    let jId = '';
+    let jName = '';
+    let stage = '';
 
     if (taskMode === 'listed') {
       const tpl = templates.find((t) => t.id === selectedTemplateId);
       if (!tpl) {
-        setError('कृपया सूचीकृत कार्यबाट एक कार्य छान्नुहोस् वा "अन्य काम" विकल्प प्रयोग गर्नुहोस्।');
+        setError('कृपया सूचीकृत कार्यबाट एक कार्य छान्नुहोस् वा अन्य विकल्प प्रयोग गर्नुहोस्।');
         return;
       }
       finalTitle = tpl.taskTitle;
       finalCategory = tpl.category;
+    } else if (taskMode === 'complaint') {
+      const jur = jurisdictions.find((j) => j.id === effectiveJurisdictionId);
+      if (!jur) {
+        setError(
+          'कृपया पहिले उजुरी व्यवस्थापनबाट जिम्मेवारी तोकिएको मन्त्रालय, निकाय वा प्रदेश थप्नुहोस्।'
+        );
+        return;
+      }
+      jId = jur.id;
+      jName = jur.jurisdictionName;
+      stage = complaintStage;
+      finalTitle = `${jur.jurisdictionName} — ${complaintStage}`.slice(
+        0,
+        SCHEMA_LIMITS.TASK_TITLE_MAX_LEN
+      );
+      finalCategory = 'उजुरी छानविन प्रक्रिया';
     } else {
       if (!customTitle.trim()) {
         setError('कृपया अन्य कार्यको विवरण लेख्नुहोस्।');
@@ -137,6 +186,10 @@ export const WorkLogView: React.FC<WorkLogViewProps> = ({
           taskTitle: finalTitle,
           category: finalCategory,
           isListedTask: taskMode === 'listed',
+          taskType: taskMode,
+          jurisdictionId: jId,
+          jurisdictionName: jName,
+          complaintStage: stage,
           quantity,
           timeSpentMinutes: totalMinutes,
           remarks,
@@ -148,6 +201,10 @@ export const WorkLogView: React.FC<WorkLogViewProps> = ({
           taskTitle: finalTitle,
           category: finalCategory,
           isListedTask: taskMode === 'listed',
+          taskType: taskMode,
+          jurisdictionId: jId,
+          jurisdictionName: jName,
+          complaintStage: stage,
           quantity,
           timeSpentMinutes: totalMinutes,
           remarks,
@@ -171,7 +228,9 @@ export const WorkLogView: React.FC<WorkLogViewProps> = ({
     if (log.status !== 'draft') return;
     setEditingLogId(log.id);
     setBsDate(log.bsDate);
-    if (log.isListedTask) {
+    const effectiveType = getEffectiveTaskType(log);
+
+    if (effectiveType === 'listed') {
       const matched = templates.find((t) => t.taskTitle === log.taskTitle);
       if (matched) {
         setTaskMode('listed');
@@ -180,10 +239,19 @@ export const WorkLogView: React.FC<WorkLogViewProps> = ({
         setTaskMode('other');
         setCustomTitle(log.taskTitle);
       }
+    } else if (effectiveType === 'complaint') {
+      setTaskMode('complaint');
+      if (log.jurisdictionId) {
+        setSelectedJurisdictionId(log.jurisdictionId);
+      }
+      if (log.complaintStage) {
+        setComplaintStage(log.complaintStage);
+      }
     } else {
       setTaskMode('other');
       setCustomTitle(log.taskTitle);
     }
+
     setCategory(log.category);
     setQuantity(log.quantity);
     setHours(Math.floor(log.timeSpentMinutes / 60));
@@ -215,19 +283,23 @@ export const WorkLogView: React.FC<WorkLogViewProps> = ({
         if (rangeFilter === 'month' && l.bsYearMonth !== monthRange.yearMonth) {
           return false;
         }
+        if (taskTypeFilter !== 'all' && getEffectiveTaskType(l) !== taskTypeFilter) {
+          return false;
+        }
         if (statusFilter !== 'all' && l.status !== statusFilter) return false;
         if (
           q &&
           !l.taskTitle.toLowerCase().includes(q) &&
           !l.category.toLowerCase().includes(q) &&
-          !l.remarks.toLowerCase().includes(q)
+          !l.remarks.toLowerCase().includes(q) &&
+          !(l.jurisdictionName || '').toLowerCase().includes(q)
         ) {
           return false;
         }
         return true;
       })
       .sort((a, b) => b.bsDate.localeCompare(a.bsDate));
-  }, [logs, rangeFilter, statusFilter, searchText, todayBs]);
+  }, [logs, rangeFilter, taskTypeFilter, statusFilter, searchText, todayBs]);
 
   const draftLogsInView = useMemo(
     () => filteredLogs.filter((l) => l.status === 'draft'),
@@ -264,12 +336,13 @@ export const WorkLogView: React.FC<WorkLogViewProps> = ({
             दैनिक कार्य सम्पादन विवरण (Daily Work Log)
           </h2>
           <p className="mt-1 text-sm text-slate-600">
-            वि.सं. मिति छनोट गरी दैनिक सम्पन्न कार्य, संख्या र लागेको समय अभिलेख गर्नुहोस्।
+            वि.सं. मिति छनोट गरी सूचीकृत कार्य, उजुरी छानविन कार्य तथा अन्य कार्यको संख्या र समय
+            अभिलेख गर्नुहोस्।
           </p>
         </div>
         {!profile.supervisorId && (
           <p className="text-xs font-medium text-[#dc2626] bg-red-50 border border-red-200 px-3 py-2 rounded-lg">
-            सूचना: तपाईंको प्रोफाइलमा सुपरीवेक्षक तोकिएको छैन। कृपया प्रोफाइल सेटिङबाट सुपरीवेक्षक छान्नुहोस्।
+            सूचना: तपाईंको शाखाको सुपरीवेक्षक Admin बाट तोकिएको छैन। कृपया प्रशासनलाई सम्पर्क गर्नुहोस्।
           </p>
         )}
       </div>
@@ -318,7 +391,7 @@ export const WorkLogView: React.FC<WorkLogViewProps> = ({
             <label className="block text-xs font-medium text-slate-700 mb-1.5">
               कार्यको प्रकार *
             </label>
-            <div className="inline-flex p-1 bg-slate-100 rounded-lg gap-1">
+            <div className="inline-flex flex-wrap p-1 bg-slate-100 rounded-lg gap-1">
               <button
                 type="button"
                 onClick={() => setTaskMode('listed')}
@@ -328,7 +401,18 @@ export const WorkLogView: React.FC<WorkLogViewProps> = ({
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                सूचीकृत कार्य (Listed Task)
+                सूचीकृत कार्य
+              </button>
+              <button
+                type="button"
+                onClick={() => setTaskMode('complaint')}
+                className={`px-3.5 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                  taskMode === 'complaint'
+                    ? 'bg-white text-[#0f766e] shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                उजुरी छानविन कार्य
               </button>
               <button
                 type="button"
@@ -339,7 +423,7 @@ export const WorkLogView: React.FC<WorkLogViewProps> = ({
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                अन्य काम (Ad-hoc / Other)
+                अन्य काम
               </button>
             </div>
           </div>
@@ -378,6 +462,56 @@ export const WorkLogView: React.FC<WorkLogViewProps> = ({
                 ))}
               </select>
             </div>
+          ) : taskMode === 'complaint' ? (
+            <>
+              <div className="md:col-span-4">
+                <div className="flex items-center justify-between mb-1.5">
+                  <label htmlFor="wl-jur-select" className="text-xs font-medium text-slate-700">
+                    मन्त्रालय / निकाय / प्रदेश *
+                  </label>
+                  <button
+                    type="button"
+                    onClick={onNavigateToComplaints}
+                    className="text-xs font-semibold text-[#1e3a8a] hover:underline"
+                  >
+                    निकाय व्यवस्थापन →
+                  </button>
+                </div>
+                <select
+                  id="wl-jur-select"
+                  value={effectiveJurisdictionId}
+                  onChange={(e) => setSelectedJurisdictionId(e.target.value)}
+                  className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:border-[#1e3a8a]"
+                >
+                  {jurisdictions.length === 0 ? (
+                    <option value="">-- पहिले मन्त्रालय/निकाय थप्नुहोस् --</option>
+                  ) : (
+                    jurisdictions.map((j) => (
+                      <option key={j.id} value={j.id}>
+                        {j.jurisdictionName} ({j.jurisdictionType})
+                      </option>
+                    ))
+                  )}
+                </select>
+              </div>
+              <div className="md:col-span-4">
+                <label htmlFor="wl-stage-select" className="block text-xs font-medium text-slate-700 mb-1.5">
+                  उजुरी छानविन कार्यको चरण *
+                </label>
+                <select
+                  id="wl-stage-select"
+                  value={complaintStage}
+                  onChange={(e) => setComplaintStage(e.target.value)}
+                  className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:border-[#1e3a8a]"
+                >
+                  {COMPLAINT_INVESTIGATION_STAGES.map((stage) => (
+                    <option key={stage} value={stage}>
+                      {stage}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </>
           ) : (
             <>
               <div className="md:col-span-5">
@@ -417,7 +551,7 @@ export const WorkLogView: React.FC<WorkLogViewProps> = ({
           <div className="md:col-span-4 grid grid-cols-3 gap-2">
             <div>
               <label htmlFor="log-qty" className="block text-xs font-medium text-slate-700 mb-1.5">
-                संख्या / पटक
+                {taskMode === 'complaint' ? 'उजुरी/पटक' : 'संख्या / पटक'}
               </label>
               <input
                 id="log-qty"
@@ -471,7 +605,11 @@ export const WorkLogView: React.FC<WorkLogViewProps> = ({
               maxLength={SCHEMA_LIMITS.REMARKS_MAX_LEN}
               value={remarks}
               onChange={(e) => setRemarks(e.target.value)}
-              placeholder="आवश्यक टिप्पणी वा सन्दर्भ नम्बर लेख्नुहोस् (ऐच्छिक)"
+              placeholder={
+                taskMode === 'complaint'
+                  ? 'जस्तै: उजुरी दर्ता नं., चलानी नं. वा निर्णय सन्दर्भ (ऐच्छिक)'
+                  : 'आवश्यक टिप्पणी वा सन्दर्भ नम्बर लेख्नुहोस् (ऐच्छिक)'
+              }
               className="w-full px-3.5 py-2.5 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-[#1e3a8a]"
             />
           </div>
@@ -504,7 +642,7 @@ export const WorkLogView: React.FC<WorkLogViewProps> = ({
 
       {/* Filters & Batch Submit Bar */}
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-        <div className="p-4 sm:p-5 border-b border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="p-4 sm:p-5 border-b border-slate-200 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
             <div className="inline-flex p-1 bg-slate-100 rounded-lg gap-1">
               {(
@@ -531,6 +669,18 @@ export const WorkLogView: React.FC<WorkLogViewProps> = ({
             </div>
 
             <select
+              aria-label="कार्य प्रकार छान्नुहोस्"
+              value={taskTypeFilter}
+              onChange={(e) => setTaskTypeFilter(e.target.value as 'all' | WorkLogTaskType)}
+              className="px-3 py-1.5 text-xs font-medium border border-slate-200 rounded-lg bg-white text-slate-700"
+            >
+              <option value="all">सबै कार्य प्रकार</option>
+              <option value="listed">सूचीकृत कार्य</option>
+              <option value="complaint">उजुरी छानविन कार्य</option>
+              <option value="other">अन्य काम</option>
+            </select>
+
+            <select
               aria-label="स्थिति छान्नुहोस्"
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value as 'all' | WorkLogStatus)}
@@ -546,12 +696,12 @@ export const WorkLogView: React.FC<WorkLogViewProps> = ({
               type="search"
               value={searchText}
               onChange={(e) => setSearchText(e.target.value)}
-              placeholder="कार्य खोज्नुहोस्..."
+              placeholder="कार्य वा निकाय खोज्नुहोस्..."
               className="px-3 py-1.5 text-xs border border-slate-200 rounded-lg w-44 focus:outline-none focus:border-[#1e3a8a]"
             />
           </div>
 
-          <div className="flex items-center justify-between lg:justify-end gap-4">
+          <div className="flex items-center justify-between xl:justify-end gap-4">
             <span className="text-xs text-slate-600 tabular-nums">
               जम्मा: <strong className="text-slate-900">{toNepaliDigits(filteredLogs.length)}</strong>{' '}
               कार्य · <strong className="text-[#1e3a8a]">{formatDurationNepali(totalFilteredMinutes)}</strong>
@@ -599,6 +749,7 @@ export const WorkLogView: React.FC<WorkLogViewProps> = ({
                 {filteredLogs.map((log) => {
                   const isLocked = log.status !== 'draft';
                   const statusMeta = STATUS_LABELS[log.status];
+                  const tType = getEffectiveTaskType(log);
                   return (
                     <tr key={log.id} className="hover:bg-slate-50/70 transition-colors">
                       <td className="py-3 px-4 whitespace-nowrap">
@@ -612,7 +763,9 @@ export const WorkLogView: React.FC<WorkLogViewProps> = ({
                       <td className="py-3 px-4 max-w-md">
                         <div className="font-medium text-slate-900">{log.taskTitle}</div>
                         <div className="mt-0.5 text-xs text-slate-500 flex items-center gap-1.5 flex-wrap">
-                          <span>{log.isListedTask ? 'सूचीकृत कार्य' : 'अन्य काम'}</span>
+                          <span className="font-medium text-slate-700">
+                            {TASK_TYPE_LABELS[tType]}
+                          </span>
                           <span aria-hidden="true">·</span>
                           <span>{log.category}</span>
                           {log.remarks && (

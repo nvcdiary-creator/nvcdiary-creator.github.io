@@ -54,8 +54,8 @@ export const LoginScreen: React.FC = () => {
                 कर्मचारी कार्यबोझ विश्लेषण तथा दैनिक कार्य सम्पादन डायरी
               </h2>
               <p className="mt-4 text-sm text-blue-100 leading-relaxed">
-                कर्मचारी तथा सुपरीवेक्षकहरूले दैनिक कार्य सूची,
-                सम्पादित कार्य विवरण, समय खर्च र कार्यबोझ विश्लेषण गर्ने आधिकारिक डायरी।
+                कर्मचारीहरुको दैनिक कार्य सूची, उजुरी छानविन तथा फर्छ्यौट, सम्पादित कार्य,
+                समय खर्च र कार्यबोझ विश्लेषण डायरी।
               </p>
             </div>
 
@@ -63,15 +63,15 @@ export const LoginScreen: React.FC = () => {
               <div className="flex items-start gap-2.5">
                 <Calendar className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
                 <div>
-                  <p className="font-semibold text-white">स्वदेशी वि.सं. पात्रो</p>
+                  <p className="font-semibold text-white">नेपाली वि.सं. पात्रो</p>
                   <p className="mt-0.5 text-blue-200">बैशाख–चैत मिति तथा साप्ताहिक चक्र</p>
                 </div>
               </div>
               <div className="flex items-start gap-2.5">
                 <ClipboardList className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
                 <div>
-                  <p className="font-semibold text-white">सूचीकृत र अन्य कार्य</p>
-                  <p className="mt-0.5 text-blue-200">दैनिक समय र संख्याको सटीक अभिलेख</p>
+                  <p className="font-semibold text-white">उजुरी तथा कार्य अभिलेख</p>
+                  <p className="mt-0.5 text-blue-200">दैनिक प्राप्त, फर्छ्यौट र कार्य समय</p>
                 </div>
               </div>
               <div className="flex items-start gap-2.5">
@@ -120,7 +120,7 @@ export const LoginScreen: React.FC = () => {
             </button>
 
             <div className="mt-6 pt-5 border-t border-slate-100 text-xs text-slate-500 space-y-1.5">
-              <p>प्रत्येक कर्मचारीको विवरण सम्बन्धित कर्मचारी र तोकिएको सुपरीवेक्षकको लागि मात्र गोप्य रहन्छ।</p>
+              <p>प्रत्येक कर्मचारीको विवरण सम्बन्धित कर्मचारी र तोकिएको सुपरीवेक्षकले मात्र हेर्न मिल्ने।</p>
             </div>
           </div>
         </div>

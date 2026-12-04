@@ -118,7 +118,7 @@ export const ProfileSettingsView: React.FC = () => {
             <div className="w-full px-3.5 py-2.5 text-sm border border-slate-200 rounded-lg bg-slate-50 text-slate-700">
               {assignedSupervisor
                 ? `${assignedSupervisor.name} — ${assignedSupervisor.designation}`
-                : 'प्रशासनबाट तोकिएको सुपरीवेक्षक विवरण उपलब्ध छैन; प्रशासनलाई सम्पर्क गर्नुहोस्.'}
+                : 'प्रशासनबाट तोकिएको सुपरीवेक्षक विवरण उपलब्ध छैन; प्रशासनलाई सम्पर्क गर्नुहोस्।'}
             </div>
           </div>
         )}

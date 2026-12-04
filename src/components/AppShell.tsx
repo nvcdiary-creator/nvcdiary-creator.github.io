@@ -8,6 +8,7 @@ import {
   FileText,
   LogOut,
   Menu,
+  Scale,
   UserCog,
   X,
 } from 'lucide-react';
@@ -18,6 +19,7 @@ import { NepalEmblem } from './NepalEmblem';
 export type NavTab =
   | 'emp-dashboard'
   | 'emp-logs'
+  | 'emp-complaints'
   | 'emp-templates'
   | 'sup-overview'
   | 'sup-reviews'
@@ -94,6 +96,12 @@ export const AppShell: React.FC<AppShellProps> = ({
             label: 'दैनिक कार्य सम्पादन',
             shortLabel: 'कार्य अभिलेख',
             icon: FileText,
+          },
+          {
+            id: 'emp-complaints',
+            label: 'उजुरी व्यवस्थापन',
+            shortLabel: 'उजुरी',
+            icon: Scale,
           },
           {
             id: 'emp-templates',

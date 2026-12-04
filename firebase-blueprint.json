@@ -139,7 +139,7 @@
     },
     "WorkLog": {
       "title": "WorkLog",
-      "description": "Daily work performance log recorded with native Bikram Sambat dates.",
+      "description": "Daily work performance log recorded with native Bikram Sambat dates across listed, other, and complaint investigation tasks.",
       "type": "object",
       "properties": {
         "id": {
@@ -187,6 +187,22 @@
         },
         "isListedTask": {
           "type": "boolean"
+        },
+        "taskType": {
+          "type": "string",
+          "enum": ["listed", "other", "complaint"]
+        },
+        "jurisdictionId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "jurisdictionName": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "complaintStage": {
+          "type": "string",
+          "maxLength": 120
         },
         "quantity": {
           "type": "integer"
@@ -240,6 +256,171 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "ComplaintJurisdiction": {
+      "title": "ComplaintJurisdiction",
+      "description": "Ministry, public agency, or province assigned to an employee for complaint investigation along with opening pending balance.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "supervisorId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "employeeName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "jurisdictionName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "jurisdictionType": {
+          "type": "string",
+          "enum": ["मन्त्रालय", "निकाय", "प्रदेश"]
+        },
+        "initialPendingCount": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "supervisorId",
+        "employeeName",
+        "jurisdictionName",
+        "jurisdictionType",
+        "initialPendingCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ComplaintDailyLog": {
+      "title": "ComplaintDailyLog",
+      "description": "Daily Bikram Sambat log of new complaints received and complaints settled per assigned ministry, agency, or province.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "supervisorId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "employeeName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "jurisdictionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "jurisdictionName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "jurisdictionType": {
+          "type": "string",
+          "enum": ["मन्त्रालय", "निकाय", "प्रदेश"]
+        },
+        "bsDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "bsYearMonth": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^[0-9]{4}-[0-9]{2}$"
+        },
+        "receivedCount": {
+          "type": "integer"
+        },
+        "settledCount": {
+          "type": "integer"
+        },
+        "remarks": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "status": {
+          "type": "string",
+          "enum": ["draft", "submitted", "reviewed"]
+        },
+        "reviewedBy": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "reviewedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "supervisorRemarks": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "supervisorId",
+        "employeeName",
+        "jurisdictionId",
+        "jurisdictionName",
+        "jurisdictionType",
+        "bsDate",
+        "bsYearMonth",
+        "receivedCount",
+        "settledCount",
+        "remarks",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -262,6 +443,14 @@
     "/work_logs/{logId}": {
       "schema": { "$ref": "#/entities/WorkLog" },
       "description": "Daily workload logs indexed by userId, supervisorId, bsDate, and bsYearMonth."
+    },
+    "/complaint_jurisdictions/{jurisdictionId}": {
+      "schema": { "$ref": "#/entities/ComplaintJurisdiction" },
+      "description": "Assigned ministries, agencies, and provinces per employee with opening pending complaint balance."
+    },
+    "/complaint_daily_logs/{recordId}": {
+      "schema": { "$ref": "#/entities/ComplaintDailyLog" },
+      "description": "Daily BS-dated complaint receipt and settlement counts per assigned jurisdiction."
     }
   }
 }

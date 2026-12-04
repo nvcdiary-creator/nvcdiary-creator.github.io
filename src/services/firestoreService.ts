@@ -8,9 +8,12 @@ import {
 } from 'firebase/firestore';
 import { OperationType, db, handleFirestoreError } from '../firebase';
 import {
+  ComplaintDailyLog,
+  JurisdictionType,
   SCHEMA_LIMITS,
   UserProfile,
   WorkLog,
+  WorkLogTaskType,
   generateSafeId,
   sanitizeString,
 } from '../types';
@@ -123,6 +126,10 @@ export interface CreateWorkLogInput {
   taskTitle: string;
   category: string;
   isListedTask: boolean;
+  taskType?: WorkLogTaskType;
+  jurisdictionId?: string;
+  jurisdictionName?: string;
+  complaintStage?: string;
   quantity: number;
   timeSpentMinutes: number;
   remarks: string;
@@ -159,24 +166,46 @@ export async function createWorkLog(
     throw new Error('कार्य विवरण खाली हुनुहुँदैन।');
   }
 
+  const effectiveType: WorkLogTaskType =
+    input.taskType ?? (input.isListedTask ? 'listed' : 'other');
+
+  const payload: Record<string, unknown> = {
+    id,
+    userId: profile.uid,
+    supervisorId: profile.supervisorId || '',
+    employeeName: cleanName,
+    bsDate,
+    bsYearMonth,
+    taskTitle: cleanTitle,
+    category: cleanCategory,
+    isListedTask: Boolean(input.isListedTask),
+    taskType: effectiveType,
+    quantity,
+    timeSpentMinutes,
+    remarks: cleanRemarks,
+    status: input.submitImmediately ? 'submitted' : 'draft',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  if (effectiveType === 'complaint') {
+    payload.jurisdictionId = sanitizeString(input.jurisdictionId || '', SCHEMA_LIMITS.ID_MAX_LEN);
+    payload.jurisdictionName = sanitizeString(
+      input.jurisdictionName || '',
+      SCHEMA_LIMITS.JURISDICTION_NAME_MAX_LEN
+    );
+    payload.complaintStage = sanitizeString(
+      input.complaintStage || '',
+      SCHEMA_LIMITS.COMPLAINT_STAGE_MAX_LEN
+    );
+  } else {
+    payload.jurisdictionId = '';
+    payload.jurisdictionName = '';
+    payload.complaintStage = '';
+  }
+
   try {
-    await setDoc(doc(db, 'work_logs', id), {
-      id,
-      userId: profile.uid,
-      supervisorId: profile.supervisorId || '',
-      employeeName: cleanName,
-      bsDate,
-      bsYearMonth,
-      taskTitle: cleanTitle,
-      category: cleanCategory,
-      isListedTask: Boolean(input.isListedTask),
-      quantity,
-      timeSpentMinutes,
-      remarks: cleanRemarks,
-      status: input.submitImmediately ? 'submitted' : 'draft',
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
+    await setDoc(doc(db, 'work_logs', id), payload);
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `work_logs/${id}`);
   }
@@ -204,6 +233,8 @@ export async function updateDraftWorkLog(
     SCHEMA_LIMITS.MINUTES_MAX,
     Math.max(SCHEMA_LIMITS.MINUTES_MIN, Math.round(input.timeSpentMinutes))
   );
+  const effectiveType: WorkLogTaskType =
+    input.taskType ?? (input.isListedTask ? 'listed' : 'other');
 
   try {
     await updateDoc(doc(db, 'work_logs', logId), {
@@ -212,6 +243,19 @@ export async function updateDraftWorkLog(
       taskTitle: cleanTitle,
       category: cleanCategory,
       isListedTask: Boolean(input.isListedTask),
+      taskType: effectiveType,
+      jurisdictionId:
+        effectiveType === 'complaint'
+          ? sanitizeString(input.jurisdictionId || '', SCHEMA_LIMITS.ID_MAX_LEN)
+          : '',
+      jurisdictionName:
+        effectiveType === 'complaint'
+          ? sanitizeString(input.jurisdictionName || '', SCHEMA_LIMITS.JURISDICTION_NAME_MAX_LEN)
+          : '',
+      complaintStage:
+        effectiveType === 'complaint'
+          ? sanitizeString(input.complaintStage || '', SCHEMA_LIMITS.COMPLAINT_STAGE_MAX_LEN)
+          : '',
       quantity,
       timeSpentMinutes,
       remarks: cleanRemarks,
@@ -234,7 +278,6 @@ export async function submitWorkLogsBatch(logs: WorkLog[]): Promise<void> {
   const drafts = logs.filter((l) => l.status === 'draft');
   if (drafts.length === 0) return;
 
-  // Firestore writeBatch supports up to 500 ops
   const chunks: WorkLog[][] = [];
   for (let i = 0; i < drafts.length; i += 400) {
     chunks.push(drafts.slice(i, i + 400));
@@ -290,5 +333,291 @@ export async function approveWorkLogsBatch(
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, 'work_logs');
+  }
+}
+
+// --- Complaint Jurisdictions (मन्त्रालय / निकाय / प्रदेश जिम्मेवारी) ---
+
+export interface CreateJurisdictionInput {
+  targetUser: {
+    uid: string;
+    supervisorId: string;
+    name: string;
+  };
+  jurisdictionName: string;
+  jurisdictionType: JurisdictionType;
+  initialPendingCount: number;
+}
+
+export async function createComplaintJurisdiction(
+  input: CreateJurisdictionInput
+): Promise<string> {
+  const id = generateSafeId('jur');
+  const cleanJurisdictionName = sanitizeString(
+    input.jurisdictionName,
+    SCHEMA_LIMITS.JURISDICTION_NAME_MAX_LEN
+  );
+  const cleanEmployeeName = sanitizeString(
+    input.targetUser.name,
+    SCHEMA_LIMITS.NAME_MAX_LEN
+  );
+  const initialPendingCount = Math.min(
+    SCHEMA_LIMITS.INITIAL_PENDING_MAX,
+    Math.max(SCHEMA_LIMITS.INITIAL_PENDING_MIN, Math.round(input.initialPendingCount || 0))
+  );
+
+  if (!cleanJurisdictionName) {
+    throw new Error('मन्त्रालय, निकाय वा प्रदेशको नाम अनिवार्य छ।');
+  }
+
+  try {
+    await setDoc(doc(db, 'complaint_jurisdictions', id), {
+      id,
+      userId: input.targetUser.uid,
+      supervisorId: input.targetUser.supervisorId || '',
+      employeeName: cleanEmployeeName,
+      jurisdictionName: cleanJurisdictionName,
+      jurisdictionType: input.jurisdictionType,
+      initialPendingCount,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `complaint_jurisdictions/${id}`);
+  }
+}
+
+export async function updateComplaintJurisdiction(
+  jurisdictionId: string,
+  input: {
+    jurisdictionName: string;
+    jurisdictionType: JurisdictionType;
+    initialPendingCount: number;
+  }
+): Promise<void> {
+  const cleanJurisdictionName = sanitizeString(
+    input.jurisdictionName,
+    SCHEMA_LIMITS.JURISDICTION_NAME_MAX_LEN
+  );
+  const initialPendingCount = Math.min(
+    SCHEMA_LIMITS.INITIAL_PENDING_MAX,
+    Math.max(SCHEMA_LIMITS.INITIAL_PENDING_MIN, Math.round(input.initialPendingCount || 0))
+  );
+
+  if (!cleanJurisdictionName) {
+    throw new Error('मन्त्रालय, निकाय वा प्रदेशको नाम अनिवार्य छ।');
+  }
+
+  try {
+    await updateDoc(doc(db, 'complaint_jurisdictions', jurisdictionId), {
+      jurisdictionName: cleanJurisdictionName,
+      jurisdictionType: input.jurisdictionType,
+      initialPendingCount,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.UPDATE,
+      `complaint_jurisdictions/${jurisdictionId}`
+    );
+  }
+}
+
+export async function deleteComplaintJurisdiction(jurisdictionId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'complaint_jurisdictions', jurisdictionId));
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.DELETE,
+      `complaint_jurisdictions/${jurisdictionId}`
+    );
+  }
+}
+
+// --- Complaint Daily Logs (दैनिक उजुरी प्राप्त र फर्छ्यौट विवरण) ---
+
+export interface CreateComplaintDailyLogInput {
+  bsDate: string;
+  jurisdictionId: string;
+  jurisdictionName: string;
+  jurisdictionType: JurisdictionType;
+  receivedCount: number;
+  settledCount: number;
+  remarks: string;
+  submitImmediately?: boolean;
+}
+
+export async function createComplaintDailyLog(
+  profile: UserProfile,
+  input: CreateComplaintDailyLogInput
+): Promise<void> {
+  const parsed = parseBsDate(input.bsDate);
+  if (!parsed) {
+    throw new Error('कृपया मान्य विक्रम संवत् मिति (YYYY-MM-DD) छान्नुहोस्।');
+  }
+
+  const receivedCount = Math.min(
+    SCHEMA_LIMITS.COMPLAINT_COUNT_MAX,
+    Math.max(SCHEMA_LIMITS.COMPLAINT_COUNT_MIN, Math.round(input.receivedCount || 0))
+  );
+  const settledCount = Math.min(
+    SCHEMA_LIMITS.COMPLAINT_COUNT_MAX,
+    Math.max(SCHEMA_LIMITS.COMPLAINT_COUNT_MIN, Math.round(input.settledCount || 0))
+  );
+
+  if (receivedCount + settledCount < 1) {
+    throw new Error('प्राप्त उजुरी वा फर्छ्यौट संख्या मध्ये कम्तिमा १ हुनु आवश्यक छ।');
+  }
+  if (!input.jurisdictionId || !input.jurisdictionName.trim()) {
+    throw new Error('कृपया तोकिएको मन्त्रालय, निकाय वा प्रदेश छान्नुहोस्।');
+  }
+
+  const id = generateSafeId('cmp');
+  const bsDate = input.bsDate.trim();
+  const bsYearMonth = bsDate.slice(0, 7);
+
+  try {
+    await setDoc(doc(db, 'complaint_daily_logs', id), {
+      id,
+      userId: profile.uid,
+      supervisorId: profile.supervisorId || '',
+      employeeName: sanitizeString(profile.name, SCHEMA_LIMITS.NAME_MAX_LEN),
+      jurisdictionId: sanitizeString(input.jurisdictionId, SCHEMA_LIMITS.ID_MAX_LEN),
+      jurisdictionName: sanitizeString(
+        input.jurisdictionName,
+        SCHEMA_LIMITS.JURISDICTION_NAME_MAX_LEN
+      ),
+      jurisdictionType: input.jurisdictionType,
+      bsDate,
+      bsYearMonth,
+      receivedCount,
+      settledCount,
+      remarks: sanitizeString(input.remarks, SCHEMA_LIMITS.REMARKS_MAX_LEN),
+      status: input.submitImmediately ? 'submitted' : 'draft',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `complaint_daily_logs/${id}`);
+  }
+}
+
+export async function updateDraftComplaintDailyLog(
+  recordId: string,
+  input: Omit<CreateComplaintDailyLogInput, 'submitImmediately'>
+): Promise<void> {
+  const parsed = parseBsDate(input.bsDate);
+  if (!parsed) {
+    throw new Error('कृपया मान्य विक्रम संवत् मिति छान्नुहोस्।');
+  }
+
+  const receivedCount = Math.min(
+    SCHEMA_LIMITS.COMPLAINT_COUNT_MAX,
+    Math.max(SCHEMA_LIMITS.COMPLAINT_COUNT_MIN, Math.round(input.receivedCount || 0))
+  );
+  const settledCount = Math.min(
+    SCHEMA_LIMITS.COMPLAINT_COUNT_MAX,
+    Math.max(SCHEMA_LIMITS.COMPLAINT_COUNT_MIN, Math.round(input.settledCount || 0))
+  );
+
+  if (receivedCount + settledCount < 1) {
+    throw new Error('प्राप्त उजुरी वा फर्छ्यौट संख्या मध्ये कम्तिमा १ हुनु आवश्यक छ।');
+  }
+
+  const bsDate = input.bsDate.trim();
+  const bsYearMonth = bsDate.slice(0, 7);
+
+  try {
+    await updateDoc(doc(db, 'complaint_daily_logs', recordId), {
+      jurisdictionId: sanitizeString(input.jurisdictionId, SCHEMA_LIMITS.ID_MAX_LEN),
+      jurisdictionName: sanitizeString(
+        input.jurisdictionName,
+        SCHEMA_LIMITS.JURISDICTION_NAME_MAX_LEN
+      ),
+      jurisdictionType: input.jurisdictionType,
+      bsDate,
+      bsYearMonth,
+      receivedCount,
+      settledCount,
+      remarks: sanitizeString(input.remarks, SCHEMA_LIMITS.REMARKS_MAX_LEN),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `complaint_daily_logs/${recordId}`);
+  }
+}
+
+export async function deleteDraftComplaintDailyLog(recordId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'complaint_daily_logs', recordId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `complaint_daily_logs/${recordId}`);
+  }
+}
+
+export async function submitComplaintDailyLogsBatch(
+  records: ComplaintDailyLog[]
+): Promise<void> {
+  const drafts = records.filter((r) => r.status === 'draft');
+  if (drafts.length === 0) return;
+
+  const chunks: ComplaintDailyLog[][] = [];
+  for (let i = 0; i < drafts.length; i += 400) {
+    chunks.push(drafts.slice(i, i + 400));
+  }
+
+  try {
+    for (const chunk of chunks) {
+      const batch = writeBatch(db);
+      for (const item of chunk) {
+        batch.update(doc(db, 'complaint_daily_logs', item.id), {
+          status: 'submitted',
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, 'complaint_daily_logs');
+  }
+}
+
+export async function approveComplaintDailyLogsBatch(
+  records: ComplaintDailyLog[],
+  supervisorUid: string,
+  supervisorRemarks = ''
+): Promise<void> {
+  const submitted = records.filter((r) => r.status === 'submitted');
+  if (submitted.length === 0) return;
+
+  const cleanSupRemarks = sanitizeString(supervisorRemarks, SCHEMA_LIMITS.REMARKS_MAX_LEN);
+
+  const chunks: ComplaintDailyLog[][] = [];
+  for (let i = 0; i < submitted.length; i += 400) {
+    chunks.push(submitted.slice(i, i + 400));
+  }
+
+  try {
+    for (const chunk of chunks) {
+      const batch = writeBatch(db);
+      for (const item of chunk) {
+        const updatePayload: Record<string, unknown> = {
+          status: 'reviewed',
+          reviewedBy: supervisorUid,
+          reviewedAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        };
+        if (cleanSupRemarks) {
+          updatePayload.supervisorRemarks = cleanSupRemarks;
+        }
+        batch.update(doc(db, 'complaint_daily_logs', item.id), updatePayload);
+      }
+      await batch.commit();
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, 'complaint_daily_logs');
   }
 }

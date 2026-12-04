@@ -9,9 +9,20 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { Check, CheckCircle2, Copy, Users } from 'lucide-react';
-import { approveWorkLogsBatch } from '../services/firestoreService';
-import { TASK_CATEGORIES, UserProfile, WorkLog, WorkLogStatus } from '../types';
+import { Check, CheckCircle2, Copy, Scale, Users } from 'lucide-react';
+import {
+  approveComplaintDailyLogsBatch,
+  approveWorkLogsBatch,
+} from '../services/firestoreService';
+import {
+  ComplaintDailyLog,
+  ComplaintJurisdiction,
+  TASK_CATEGORIES,
+  UserProfile,
+  WorkLog,
+  WorkLogStatus,
+  getEffectiveTaskType,
+} from '../types';
 import {
   BS_MAX_YEAR,
   BS_MIN_YEAR,
@@ -32,6 +43,8 @@ interface SupervisorDashboardProps {
   supervisor: UserProfile;
   subordinates: UserProfile[];
   teamLogs: WorkLog[];
+  teamJurisdictions: ComplaintJurisdiction[];
+  teamComplaintLogs: ComplaintDailyLog[];
   loading: boolean;
   mode: 'overview' | 'reviews';
 }
@@ -48,6 +61,8 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
   supervisor,
   subordinates,
   teamLogs,
+  teamJurisdictions,
+  teamComplaintLogs,
   loading,
   mode,
 }) => {
@@ -63,6 +78,8 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
   );
   const [approvingId, setApprovingId] = useState<string | null>(null);
   const [remarksByLogId, setRemarksByLogId] = useState<Record<string, string>>({});
+  const [approvingCmpId, setApprovingCmpId] = useState<string | null>(null);
+  const [remarksByCmpId, setRemarksByCmpId] = useState<Record<string, string>>({});
   const [batchApproving, setBatchApproving] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [copiedUid, setCopiedUid] = useState(false);
@@ -112,17 +129,71 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
     customMonth,
   ]);
 
-  const pendingApprovals = useMemo(
+  const filteredComplaintLogs = useMemo(() => {
+    const weekRange = getBsWeekRange(anchorBsDate);
+    const monthRange = getBsMonthRange(anchorBsDate);
+    const customYm = `${customYear}-${pad2(customMonth)}`;
+
+    return teamComplaintLogs
+      .filter((rec) => {
+        if (selectedEmployeeId !== 'all' && rec.userId !== selectedEmployeeId) {
+          return false;
+        }
+        if (statusFilter !== 'all' && rec.status !== statusFilter) {
+          return false;
+        }
+        if (dateScope === 'today' && rec.bsDate !== anchorBsDate) {
+          return false;
+        }
+        if (
+          dateScope === 'week' &&
+          (rec.bsDate < weekRange.start || rec.bsDate > weekRange.end)
+        ) {
+          return false;
+        }
+        if (dateScope === 'month' && rec.bsYearMonth !== monthRange.yearMonth) {
+          return false;
+        }
+        if (dateScope === 'custom_month' && rec.bsYearMonth !== customYm) {
+          return false;
+        }
+        return true;
+      })
+      .sort((a, b) => b.bsDate.localeCompare(a.bsDate));
+  }, [
+    teamComplaintLogs,
+    selectedEmployeeId,
+    statusFilter,
+    dateScope,
+    anchorBsDate,
+    customYear,
+    customMonth,
+  ]);
+
+  const pendingWorkApprovals = useMemo(
     () => filteredLogs.filter((l) => l.status === 'submitted'),
     [filteredLogs]
   );
+  const pendingComplaintApprovals = useMemo(
+    () => filteredComplaintLogs.filter((c) => c.status === 'submitted'),
+    [filteredComplaintLogs]
+  );
+  const totalPendingCount = pendingWorkApprovals.length + pendingComplaintApprovals.length;
 
   const statItems: StatCardItem[] = useMemo(() => {
     const totalMins = filteredLogs.reduce((s, l) => s + l.timeSpentMinutes, 0);
-    const listedCount = filteredLogs.filter((l) => l.isListedTask).length;
+    const listedCount = filteredLogs.filter(
+      (l) => getEffectiveTaskType(l) === 'listed'
+    ).length;
+    const complaintTaskCount = filteredLogs.filter(
+      (l) => getEffectiveTaskType(l) === 'complaint'
+    ).length;
+    const otherCount = filteredLogs.length - listedCount - complaintTaskCount;
     const listedPct =
       filteredLogs.length > 0 ? Math.round((listedCount / filteredLogs.length) * 100) : 0;
-    const approvedCount = filteredLogs.filter((l) => l.status === 'reviewed').length;
+    const approvedCount =
+      filteredLogs.filter((l) => l.status === 'reviewed').length +
+      filteredComplaintLogs.filter((c) => c.status === 'reviewed').length;
 
     return [
       {
@@ -138,21 +209,99 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
         emphasis: 'default',
       },
       {
-        label: 'सूचीकृत कार्य अनुपात',
-        value: `${toNepaliDigits(listedPct)}%`,
-        detail: `सूचीकृत: ${toNepaliDigits(listedCount)} · अन्य: ${toNepaliDigits(
-          filteredLogs.length - listedCount
-        )}`,
+        label: 'कार्य प्रकार विभाजन',
+        value: `${toNepaliDigits(listedPct)}% सूचीकृत`,
+        detail: `सूचीकृत: ${toNepaliDigits(listedCount)} · उजुरी: ${toNepaliDigits(
+          complaintTaskCount
+        )} · अन्य: ${toNepaliDigits(otherCount)}`,
         emphasis: 'crimson',
       },
       {
         label: 'स्वीकृति स्थिति',
-        value: `${toNepaliDigits(pendingApprovals.length)} बाँकी`,
-        detail: `स्वीकृत भइसकेका: ${toNepaliDigits(approvedCount)} कार्य`,
-        emphasis: pendingApprovals.length > 0 ? 'amber' : 'emerald',
+        value: `${toNepaliDigits(totalPendingCount)} बाँकी`,
+        detail: `स्वीकृत भइसकेका: ${toNepaliDigits(approvedCount)} अभिलेख`,
+        emphasis: totalPendingCount > 0 ? 'amber' : 'emerald',
       },
     ];
-  }, [subordinates.length, supervisor.department, filteredLogs, pendingApprovals.length]);
+  }, [
+    subordinates.length,
+    supervisor.department,
+    filteredLogs,
+    filteredComplaintLogs,
+    totalPendingCount,
+  ]);
+
+  const complaintSummary = useMemo(() => {
+    const scopedJurisdictions =
+      selectedEmployeeId === 'all'
+        ? teamJurisdictions
+        : teamJurisdictions.filter((j) => j.userId === selectedEmployeeId);
+    const allLogsForEmp =
+      selectedEmployeeId === 'all'
+        ? teamComplaintLogs
+        : teamComplaintLogs.filter((c) => c.userId === selectedEmployeeId);
+
+    const initialBalance = scopedJurisdictions.reduce(
+      (s, j) => s + j.initialPendingCount,
+      0
+    );
+    const allReceived = allLogsForEmp.reduce((s, c) => s + c.receivedCount, 0);
+    const allSettled = allLogsForEmp.reduce((s, c) => s + c.settledCount, 0);
+    const currentPending = initialBalance + allReceived - allSettled;
+
+    const periodReceived = filteredComplaintLogs.reduce((s, c) => s + c.receivedCount, 0);
+    const periodSettled = filteredComplaintLogs.reduce((s, c) => s + c.settledCount, 0);
+    const periodComplaintMins = filteredLogs
+      .filter((l) => getEffectiveTaskType(l) === 'complaint')
+      .reduce((s, l) => s + l.timeSpentMinutes, 0);
+
+    return {
+      jurisdictionCount: scopedJurisdictions.length,
+      currentPending,
+      periodReceived,
+      periodSettled,
+      periodComplaintMins,
+      scopedJurisdictions,
+    };
+  }, [
+    teamJurisdictions,
+    teamComplaintLogs,
+    filteredComplaintLogs,
+    filteredLogs,
+    selectedEmployeeId,
+  ]);
+
+  const complaintStatItems: StatCardItem[] = useMemo(
+    () => [
+      {
+        label: 'टोलीका जिम्मेवारी निकाय',
+        value: `${toNepaliDigits(complaintSummary.jurisdictionCount)} निकाय`,
+        detail: 'मन्त्रालय, निकाय र प्रदेश',
+        emphasis: 'navy',
+      },
+      {
+        label: 'अवधिमा प्राप्त उजुरी (+)',
+        value: `+${toNepaliDigits(complaintSummary.periodReceived)}`,
+        detail: 'छानविनका लागि दर्ता/प्राप्त',
+        emphasis: 'default',
+      },
+      {
+        label: 'अवधिमा फर्छ्यौट उजुरी (-)',
+        value: `-${toNepaliDigits(complaintSummary.periodSettled)}`,
+        detail: `उजुरी छानविन समय: ${formatDurationNepali(
+          complaintSummary.periodComplaintMins
+        )}`,
+        emphasis: 'emerald',
+      },
+      {
+        label: 'हालको कुल बाँकी उजुरी',
+        value: `${toNepaliDigits(complaintSummary.currentPending)} उजुरी`,
+        detail: 'सुरु मौज्दात + कुल प्राप्त − कुल फर्छ्यौट',
+        emphasis: complaintSummary.currentPending > 0 ? 'crimson' : 'emerald',
+      },
+    ],
+    [complaintSummary]
+  );
 
   const employeeChartData = useMemo(() => {
     const map = new Map<
@@ -160,9 +309,9 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
       {
         name: string;
         listedMinutes: number;
+        complaintMinutes: number;
         otherMinutes: number;
         taskCount: number;
-        pendingCount: number;
       }
     >();
 
@@ -170,9 +319,9 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
       map.set(emp.uid, {
         name: emp.name,
         listedMinutes: 0,
+        complaintMinutes: 0,
         otherMinutes: 0,
         taskCount: 0,
-        pendingCount: 0,
       });
     }
 
@@ -180,19 +329,19 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
       const existing = map.get(log.userId) ?? {
         name: log.employeeName,
         listedMinutes: 0,
+        complaintMinutes: 0,
         otherMinutes: 0,
         taskCount: 0,
-        pendingCount: 0,
       };
-      if (log.isListedTask) {
+      const tType = getEffectiveTaskType(log);
+      if (tType === 'listed') {
         existing.listedMinutes += log.timeSpentMinutes;
+      } else if (tType === 'complaint') {
+        existing.complaintMinutes += log.timeSpentMinutes;
       } else {
         existing.otherMinutes += log.timeSpentMinutes;
       }
       existing.taskCount += 1;
-      if (log.status === 'submitted') {
-        existing.pendingCount += 1;
-      }
       map.set(log.userId, existing);
     }
 
@@ -201,10 +350,9 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
       name: stats.name.split(' ').slice(0, 2).join(' '),
       fullName: stats.name,
       listedHours: Number((stats.listedMinutes / 60).toFixed(2)),
+      complaintHours: Number((stats.complaintMinutes / 60).toFixed(2)),
       otherHours: Number((stats.otherMinutes / 60).toFixed(2)),
-      totalHours: Number(((stats.listedMinutes + stats.otherMinutes) / 60).toFixed(2)),
       taskCount: stats.taskCount,
-      pendingCount: stats.pendingCount,
     }));
   }, [subordinates, filteredLogs]);
 
@@ -220,14 +368,27 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
     }
   };
 
+  const handleApproveSingleComplaint = async (rec: ComplaintDailyLog) => {
+    setApprovingCmpId(rec.id);
+    setFeedback(null);
+    try {
+      const note = remarksByCmpId[rec.id] || '';
+      await approveComplaintDailyLogsBatch([rec], supervisor.uid, note);
+      setFeedback(`"${rec.jurisdictionName}" को दैनिक उजुरी विवरण स्वीकृत गरियो।`);
+    } finally {
+      setApprovingCmpId(null);
+    }
+  };
+
   const handleApproveAll = async () => {
-    if (pendingApprovals.length === 0) return;
+    if (totalPendingCount === 0) return;
     setBatchApproving(true);
     setFeedback(null);
     try {
-      await approveWorkLogsBatch(pendingApprovals, supervisor.uid);
+      await approveWorkLogsBatch(pendingWorkApprovals, supervisor.uid);
+      await approveComplaintDailyLogsBatch(pendingComplaintApprovals, supervisor.uid);
       setFeedback(
-        `${toNepaliDigits(pendingApprovals.length)} वटा पेश गरिएका कार्य विवरण स्वीकृत गरियो।`
+        `${toNepaliDigits(totalPendingCount)} वटा पेश गरिएका विवरण स्वीकृत गरियो।`
       );
     } finally {
       setBatchApproving(false);
@@ -255,16 +416,16 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
         <div>
           <h2 className="text-xl font-bold text-slate-900">
             {mode === 'reviews'
-              ? 'कार्य विवरण समीक्षा तथा स्वीकृति'
+              ? 'कार्य तथा उजुरी विवरण समीक्षा र स्वीकृति'
               : 'सुपरीवेक्षक टोली कार्यबोझ विश्लेषण'}
           </h2>
           <p className="mt-1 text-sm text-slate-600">
-            तपाईंको मातहतका कर्मचारीहरूको दैनिक/साप्ताहिक कार्यबोझ, वि.सं. मिति अनुसार विश्लेषण र
+            तपाईंको मातहतका कर्मचारीहरूको दैनिक/साप्ताहिक कार्यबोझ, उजुरी छानविन प्रगति र
             प्रतिवेदन स्वीकृति।
           </p>
         </div>
 
-        {pendingApprovals.length > 0 && (
+        {totalPendingCount > 0 && (
           <button
             type="button"
             disabled={batchApproving}
@@ -272,7 +433,7 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
             className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <CheckCircle2 className="w-4 h-4" />
-            सबै पेश गरिएका स्वीकृत गर्नुहोस् ({toNepaliDigits(pendingApprovals.length)})
+            सबै पेश गरिएका स्वीकृत गर्नुहोस् ({toNepaliDigits(totalPendingCount)})
           </button>
         )}
       </div>
@@ -288,9 +449,8 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
                 हाल तपाईंको मातहतमा कुनै कर्मचारी तोकिएको छैन
               </p>
               <p className="mt-0.5 text-xs text-slate-600">
-                कर्मचारीहरूले आफ्नो प्रोफाइल सेटअप वा सेटिङमा गएर सुपरीवेक्षक सूचीबाट{' '}
-                <strong className="text-slate-900">{supervisor.name}</strong> छनोट गरेपछि उनीहरूको
-                कार्य विवरण यहाँ स्वतः देखिनेछ।
+                कर्मचारीहरूले आफ्नो शाखा छनोट गरी दर्ता गरेपछि उनीहरूको कार्य र उजुरी विवरण यहाँ
+                स्वतः देखिनेछ।
               </p>
             </div>
           </div>
@@ -438,80 +598,282 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
         </div>
       </div>
 
-      {/* Stacked Bar Chart (Shown in overview mode) */}
+      {/* Team Complaint Summary & Jurisdiction Balance (Overview mode) */}
       {mode === 'overview' && (
-        <div className="bg-white border border-slate-200 rounded-xl p-5">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
-            <div>
-              <h3 className="text-sm font-semibold text-slate-900">
-                कर्मचारी अनुसार कार्यबोझ तुलना (सूचीकृत Vs अन्य कार्य)
-              </h3>
-              <p className="text-xs text-slate-500">
-                {dateScope === 'custom_month'
-                  ? formatBsYearMonth(`${customYear}-${pad2(customMonth)}`)
-                  : `छनोट गरिएको अवधि अनुसार कुल कार्य घण्टा`}
-              </p>
-            </div>
+        <div className="space-y-4">
+          <div className="flex items-center gap-2">
+            <Scale className="w-4 h-4 text-[#1e3a8a]" />
+            <h3 className="text-base font-bold text-slate-900">
+              टोली उजुरी छानविन तथा फर्छ्यौट विश्लेषण
+            </h3>
           </div>
 
-          {loading ? (
-            <div className="h-72 bg-slate-100 rounded-lg animate-pulse" />
-          ) : employeeChartData.length === 0 ? (
-            <div className="py-12 text-center text-sm text-slate-500">
-              तुलनात्मक चार्ट प्रदर्शन गर्न मातहत कर्मचारी र कार्य विवरण आवश्यक छ।
-            </div>
-          ) : (
-            <div className="h-72 w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart
-                  data={employeeChartData}
-                  margin={{ top: 10, right: 16, left: -10, bottom: 0 }}
-                >
-                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
-                  <XAxis dataKey="name" tick={{ fontSize: 12, fill: '#475569' }} />
-                  <YAxis tick={{ fontSize: 12, fill: '#475569' }} />
-                  <Tooltip
-                    formatter={(value: unknown, name: unknown) => [
-                      `${value} घण्टा`,
-                      name === 'listedHours' ? 'सूचीकृत कार्य' : 'अन्य काम',
-                    ]}
-                    labelFormatter={(_, payload) => {
-                      const row = payload?.[0]?.payload;
-                      if (!row) return '';
-                      return `${row.fullName} · ${toNepaliDigits(row.taskCount)} कार्य`;
-                    }}
-                    contentStyle={{
-                      borderRadius: '8px',
-                      border: '1px solid #e2e8f0',
-                      fontSize: '12px',
-                    }}
-                  />
-                  <Legend
-                    formatter={(val) =>
-                      val === 'listedHours' ? 'सूचीकृत कार्य (घण्टा)' : 'अन्य काम (घण्टा)'
-                    }
-                    wrapperStyle={{ fontSize: '12px' }}
-                  />
-                  <Bar
-                    dataKey="listedHours"
-                    stackId="workload"
-                    fill="#1e3a8a"
-                    radius={[0, 0, 0, 0]}
-                    maxBarSize={42}
-                  />
-                  <Bar
-                    dataKey="otherHours"
-                    stackId="workload"
-                    fill="#dc2626"
-                    radius={[4, 4, 0, 0]}
-                    maxBarSize={42}
-                  />
-                </BarChart>
-              </ResponsiveContainer>
+          <StatGrid items={complaintStatItems} />
+
+          {complaintSummary.scopedJurisdictions.length > 0 && (
+            <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+              <div className="px-5 py-3.5 border-b border-slate-200">
+                <h4 className="text-sm font-semibold text-slate-900">
+                  कर्मचारी र मन्त्रालय / निकाय / प्रदेश अनुसार उजुरी मौज्दात
+                </h4>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[700px] text-left text-xs">
+                  <thead className="bg-slate-50 text-slate-500">
+                    <tr>
+                      <th className="px-5 py-2.5 font-semibold">कर्मचारी</th>
+                      <th className="px-4 py-2.5 font-semibold">मन्त्रालय / निकाय / प्रदेश</th>
+                      <th className="px-4 py-2.5 font-semibold text-right">सुरु मौज्दात</th>
+                      <th className="px-4 py-2.5 font-semibold text-right">कुल प्राप्त (+)</th>
+                      <th className="px-4 py-2.5 font-semibold text-right">कुल फर्छ्यौट (-)</th>
+                      <th className="px-5 py-2.5 font-semibold text-right">हालको बाँकी</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-sm">
+                    {complaintSummary.scopedJurisdictions.map((jur) => {
+                      const allForJ = teamComplaintLogs.filter(
+                        (c) => c.jurisdictionId === jur.id
+                      );
+                      const rec = allForJ.reduce((s, c) => s + c.receivedCount, 0);
+                      const set = allForJ.reduce((s, c) => s + c.settledCount, 0);
+                      const pend = jur.initialPendingCount + rec - set;
+                      return (
+                        <tr key={jur.id} className="hover:bg-slate-50/70">
+                          <td className="px-5 py-2.5 font-medium text-slate-900">
+                            {jur.employeeName}
+                          </td>
+                          <td className="px-4 py-2.5">
+                            <span className="text-slate-900">{jur.jurisdictionName}</span>
+                            <span className="ml-1.5 text-xs text-slate-500">
+                              · {jur.jurisdictionType}
+                            </span>
+                          </td>
+                          <td className="px-4 py-2.5 text-right tabular-nums text-slate-600">
+                            {toNepaliDigits(jur.initialPendingCount)}
+                          </td>
+                          <td className="px-4 py-2.5 text-right tabular-nums text-[#1e3a8a]">
+                            +{toNepaliDigits(rec)}
+                          </td>
+                          <td className="px-4 py-2.5 text-right tabular-nums text-emerald-700">
+                            -{toNepaliDigits(set)}
+                          </td>
+                          <td className="px-5 py-2.5 text-right tabular-nums font-bold text-[#dc2626]">
+                            {toNepaliDigits(pend)}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
+
+          {/* Stacked Bar Chart */}
+          <div className="bg-white border border-slate-200 rounded-xl p-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900">
+                  कर्मचारी अनुसार कार्यबोझ तुलना (सूचीकृत · उजुरी छानविन · अन्य कार्य)
+                </h3>
+                <p className="text-xs text-slate-500">
+                  {dateScope === 'custom_month'
+                    ? formatBsYearMonth(`${customYear}-${pad2(customMonth)}`)
+                    : `छनोट गरिएको अवधि अनुसार कुल कार्य घण्टा`}
+                </p>
+              </div>
+            </div>
+
+            {loading ? (
+              <div className="h-72 bg-slate-100 rounded-lg animate-pulse" />
+            ) : employeeChartData.length === 0 ? (
+              <div className="py-12 text-center text-sm text-slate-500">
+                तुलनात्मक चार्ट प्रदर्शन गर्न मातहत कर्मचारी र कार्य विवरण आवश्यक छ।
+              </div>
+            ) : (
+              <div className="h-72 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart
+                    data={employeeChartData}
+                    margin={{ top: 10, right: 16, left: -10, bottom: 0 }}
+                  >
+                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                    <XAxis dataKey="name" tick={{ fontSize: 12, fill: '#475569' }} />
+                    <YAxis tick={{ fontSize: 12, fill: '#475569' }} />
+                    <Tooltip
+                      formatter={(value: unknown, name: unknown) => [
+                        `${value} घण्टा`,
+                        name === 'listedHours'
+                          ? 'सूचीकृत कार्य'
+                          : name === 'complaintHours'
+                            ? 'उजुरी छानविन कार्य'
+                            : 'अन्य काम',
+                      ]}
+                      labelFormatter={(_, payload) => {
+                        const row = payload?.[0]?.payload;
+                        if (!row) return '';
+                        return `${row.fullName} · ${toNepaliDigits(row.taskCount)} कार्य`;
+                      }}
+                      contentStyle={{
+                        borderRadius: '8px',
+                        border: '1px solid #e2e8f0',
+                        fontSize: '12px',
+                      }}
+                    />
+                    <Legend
+                      formatter={(val) =>
+                        val === 'listedHours'
+                          ? 'सूचीकृत कार्य (घण्टा)'
+                          : val === 'complaintHours'
+                            ? 'उजुरी छानविन कार्य (घण्टा)'
+                            : 'अन्य काम (घण्टा)'
+                      }
+                      wrapperStyle={{ fontSize: '12px' }}
+                    />
+                    <Bar
+                      dataKey="listedHours"
+                      stackId="workload"
+                      fill="#1e3a8a"
+                      maxBarSize={42}
+                    />
+                    <Bar
+                      dataKey="complaintHours"
+                      stackId="workload"
+                      fill="#0f766e"
+                      maxBarSize={42}
+                    />
+                    <Bar
+                      dataKey="otherHours"
+                      stackId="workload"
+                      fill="#dc2626"
+                      radius={[4, 4, 0, 0]}
+                      maxBarSize={42}
+                    />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            )}
+          </div>
         </div>
       )}
+
+      {/* Daily Complaint Logs Approval Table */}
+      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+        <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
+          <h3 className="text-sm font-semibold text-slate-900">
+            दैनिक उजुरी प्राप्त र फर्छ्यौट विवरण ({toNepaliDigits(filteredComplaintLogs.length)})
+          </h3>
+        </div>
+
+        {loading ? (
+          <div className="p-6 space-y-3">
+            {[1, 2].map((n) => (
+              <div key={n} className="h-10 bg-slate-100 rounded animate-pulse" />
+            ))}
+          </div>
+        ) : filteredComplaintLogs.length === 0 ? (
+          <div className="p-8 text-center text-sm text-slate-500">
+            छनोट गरिएको फिल्टर भित्र कुनै दैनिक उजुरी विवरण फेला परेन।
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[760px] text-left border-collapse">
+              <thead>
+                <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600">
+                  <th className="py-3 px-4 whitespace-nowrap">कर्मचारी</th>
+                  <th className="py-3 px-4 whitespace-nowrap">मिति (वि.सं.)</th>
+                  <th className="py-3 px-4">मन्त्रालय / निकाय / प्रदेश</th>
+                  <th className="py-3 px-4 whitespace-nowrap text-right">प्राप्त (+)</th>
+                  <th className="py-3 px-4 whitespace-nowrap text-right">फर्छ्यौट (-)</th>
+                  <th className="py-3 px-4 whitespace-nowrap">स्थिति</th>
+                  <th className="py-3 px-4 whitespace-nowrap text-right">समीक्षा</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 text-sm">
+                {filteredComplaintLogs.map((rec) => {
+                  const statusMeta = STATUS_META[rec.status];
+                  return (
+                    <tr key={rec.id} className="hover:bg-slate-50/70 transition-colors">
+                      <td className="py-3 px-4 whitespace-nowrap font-medium text-slate-900">
+                        {rec.employeeName}
+                      </td>
+                      <td className="py-3 px-4 whitespace-nowrap">
+                        <div className="text-slate-900">{formatBsDisplay(rec.bsDate)}</div>
+                        <div className="font-mono-tabular text-[11px] text-slate-400">
+                          {rec.bsDate}
+                        </div>
+                      </td>
+                      <td className="py-3 px-4 max-w-md">
+                        <div className="font-medium text-slate-900">{rec.jurisdictionName}</div>
+                        <div className="mt-0.5 text-xs text-slate-500 flex items-center gap-1.5 flex-wrap">
+                          <span>{rec.jurisdictionType}</span>
+                          {rec.remarks && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="text-slate-600">{rec.remarks}</span>
+                            </>
+                          )}
+                        </div>
+                        {rec.supervisorRemarks && (
+                          <p className="mt-1 text-xs text-emerald-700 font-medium">
+                            सुपरीवेक्षक टिप्पणी: {rec.supervisorRemarks}
+                          </p>
+                        )}
+                      </td>
+                      <td className="py-3 px-4 text-right tabular-nums text-[#1e3a8a] font-semibold whitespace-nowrap">
+                        +{toNepaliDigits(rec.receivedCount)}
+                      </td>
+                      <td className="py-3 px-4 text-right tabular-nums text-emerald-700 font-semibold whitespace-nowrap">
+                        -{toNepaliDigits(rec.settledCount)}
+                      </td>
+                      <td className="py-3 px-4 whitespace-nowrap">
+                        <span className={`text-xs font-semibold ${statusMeta.colorClass}`}>
+                          {statusMeta.text}
+                        </span>
+                      </td>
+                      <td className="py-3 px-4 text-right whitespace-nowrap">
+                        {rec.status === 'submitted' ? (
+                          <div className="inline-flex items-center gap-2">
+                            <input
+                              type="text"
+                              maxLength={200}
+                              value={remarksByCmpId[rec.id] ?? ''}
+                              onChange={(e) =>
+                                setRemarksByCmpId((prev) => ({
+                                  ...prev,
+                                  [rec.id]: e.target.value,
+                                }))
+                              }
+                              placeholder="टिप्पणी (ऐच्छिक)"
+                              aria-label="सुपरीवेक्षक टिप्पणी"
+                              className="w-36 px-2.5 py-1 text-xs border border-slate-300 rounded-md focus:outline-none focus:border-[#1e3a8a]"
+                            />
+                            <button
+                              type="button"
+                              disabled={approvingCmpId === rec.id}
+                              onClick={() => handleApproveSingleComplaint(rec)}
+                              className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 rounded-md transition-colors whitespace-nowrap cursor-pointer"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                              स्वीकृत
+                            </button>
+                          </div>
+                        ) : rec.status === 'reviewed' ? (
+                          <span className="text-xs font-medium text-emerald-700">
+                            स्वीकृत भयो
+                          </span>
+                        ) : (
+                          <span className="text-xs text-slate-400">पेश हुन बाँकी</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
 
       {/* Detailed Team Logs & Approval Table */}
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
@@ -548,6 +910,7 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
               <tbody className="divide-y divide-slate-100 text-sm">
                 {filteredLogs.map((log) => {
                   const statusMeta = STATUS_META[log.status];
+                  const tType = getEffectiveTaskType(log);
                   return (
                     <tr key={log.id} className="hover:bg-slate-50/70 transition-colors">
                       <td className="py-3 px-4 whitespace-nowrap font-medium text-slate-900">
@@ -562,7 +925,13 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
                       <td className="py-3 px-4 max-w-md">
                         <div className="font-medium text-slate-900">{log.taskTitle}</div>
                         <div className="mt-0.5 text-xs text-slate-500 flex items-center gap-1.5 flex-wrap">
-                          <span>{log.isListedTask ? 'सूचीकृत कार्य' : 'अन्य काम'}</span>
+                          <span>
+                            {tType === 'listed'
+                              ? 'सूचीकृत कार्य'
+                              : tType === 'complaint'
+                                ? 'उजुरी छानविन कार्य'
+                                : 'अन्य काम'}
+                          </span>
                           <span aria-hidden="true">·</span>
                           <span>{log.category}</span>
                           {log.remarks && (

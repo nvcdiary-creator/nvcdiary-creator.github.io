@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { collection, onSnapshot, query, where } from 'firebase/firestore';
 import { AppShell, NavTab } from './components/AppShell';
 import { AdminDashboard } from './components/AdminDashboard';
+import { ComplaintsView } from './components/ComplaintsView';
 import { EmployeeDashboard } from './components/EmployeeDashboard';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LoginScreen } from './components/LoginScreen';
@@ -12,7 +13,13 @@ import { TaskTemplatesView } from './components/TaskTemplatesView';
 import { WorkLogView } from './components/WorkLogView';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { OperationType, db, handleFirestoreError } from './firebase';
-import { TaskTemplate, UserProfile, WorkLog } from './types';
+import {
+  ComplaintDailyLog,
+  ComplaintJurisdiction,
+  TaskTemplate,
+  UserProfile,
+  WorkLog,
+} from './types';
 
 const AuthenticatedWorkspace: React.FC = () => {
   const {
@@ -29,10 +36,16 @@ const AuthenticatedWorkspace: React.FC = () => {
   const [activeTab, setActiveTab] = useState<NavTab>('emp-dashboard');
   const [templates, setTemplates] = useState<TaskTemplate[]>([]);
   const [employeeLogs, setEmployeeLogs] = useState<WorkLog[]>([]);
+  const [employeeJurisdictions, setEmployeeJurisdictions] = useState<ComplaintJurisdiction[]>([]);
+  const [employeeComplaintLogs, setEmployeeComplaintLogs] = useState<ComplaintDailyLog[]>([]);
   const [subordinates, setSubordinates] = useState<UserProfile[]>([]);
   const [teamLogs, setTeamLogs] = useState<WorkLog[]>([]);
+  const [teamJurisdictions, setTeamJurisdictions] = useState<ComplaintJurisdiction[]>([]);
+  const [teamComplaintLogs, setTeamComplaintLogs] = useState<ComplaintDailyLog[]>([]);
   const [allUsers, setAllUsers] = useState<UserProfile[]>([]);
   const [allLogs, setAllLogs] = useState<WorkLog[]>([]);
+  const [allJurisdictions, setAllJurisdictions] = useState<ComplaintJurisdiction[]>([]);
+  const [allComplaintLogs, setAllComplaintLogs] = useState<ComplaintDailyLog[]>([]);
   const [dataLoading, setDataLoading] = useState(false);
 
   // Sync the default landing tab when the user's access level is known.
@@ -61,10 +74,16 @@ const AuthenticatedWorkspace: React.FC = () => {
     if (!firebaseUser || (!profile && !isAdmin)) {
       setTemplates([]);
       setEmployeeLogs([]);
+      setEmployeeJurisdictions([]);
+      setEmployeeComplaintLogs([]);
       setSubordinates([]);
       setTeamLogs([]);
+      setTeamJurisdictions([]);
+      setTeamComplaintLogs([]);
       setAllUsers([]);
       setAllLogs([]);
+      setAllJurisdictions([]);
+      setAllComplaintLogs([]);
       return;
     }
 
@@ -74,7 +93,7 @@ const AuthenticatedWorkspace: React.FC = () => {
       let loadedCollections = 0;
       const markLoaded = () => {
         loadedCollections += 1;
-        if (loadedCollections === 2) setDataLoading(false);
+        if (loadedCollections >= 4) setDataLoading(false);
       };
       const unsubscribeUsers = onSnapshot(
         collection(db, 'users'),
@@ -102,9 +121,37 @@ const AuthenticatedWorkspace: React.FC = () => {
           handleFirestoreError(error, OperationType.LIST, 'work_logs');
         }
       );
+      const unsubscribeJurisdictions = onSnapshot(
+        collection(db, 'complaint_jurisdictions'),
+        (snap) => {
+          setAllJurisdictions(
+            snap.docs.map((item) => item.data() as ComplaintJurisdiction)
+          );
+          markLoaded();
+        },
+        (error) => {
+          setDataLoading(false);
+          handleFirestoreError(error, OperationType.LIST, 'complaint_jurisdictions');
+        }
+      );
+      const unsubscribeComplaintLogs = onSnapshot(
+        collection(db, 'complaint_daily_logs'),
+        (snap) => {
+          setAllComplaintLogs(
+            snap.docs.map((item) => item.data() as ComplaintDailyLog)
+          );
+          markLoaded();
+        },
+        (error) => {
+          setDataLoading(false);
+          handleFirestoreError(error, OperationType.LIST, 'complaint_daily_logs');
+        }
+      );
       return () => {
         unsubscribeUsers();
         unsubscribeLogs();
+        unsubscribeJurisdictions();
+        unsubscribeComplaintLogs();
       };
     }
 
@@ -112,6 +159,8 @@ const AuthenticatedWorkspace: React.FC = () => {
 
     setAllUsers([]);
     setAllLogs([]);
+    setAllJurisdictions([]);
+    setAllComplaintLogs([]);
 
     if (profile.role === 'employee') {
       const tplQuery = query(
@@ -121,8 +170,7 @@ const AuthenticatedWorkspace: React.FC = () => {
       const unsubTemplates = onSnapshot(
         tplQuery,
         (snap) => {
-          const list = snap.docs.map((d) => d.data() as TaskTemplate);
-          setTemplates(list);
+          setTemplates(snap.docs.map((d) => d.data() as TaskTemplate));
         },
         (error) => {
           handleFirestoreError(error, OperationType.LIST, 'task_templates');
@@ -136,8 +184,7 @@ const AuthenticatedWorkspace: React.FC = () => {
       const unsubLogs = onSnapshot(
         logsQuery,
         (snap) => {
-          const list = snap.docs.map((d) => d.data() as WorkLog);
-          setEmployeeLogs(list);
+          setEmployeeLogs(snap.docs.map((d) => d.data() as WorkLog));
           setDataLoading(false);
         },
         (error) => {
@@ -146,9 +193,45 @@ const AuthenticatedWorkspace: React.FC = () => {
         }
       );
 
+      const jurQuery = query(
+        collection(db, 'complaint_jurisdictions'),
+        where('userId', '==', profile.uid)
+      );
+      const unsubJur = onSnapshot(
+        jurQuery,
+        (snap) => {
+          setEmployeeJurisdictions(
+            snap.docs
+              .map((d) => d.data() as ComplaintJurisdiction)
+              .sort((a, b) => a.jurisdictionName.localeCompare(b.jurisdictionName))
+          );
+        },
+        (error) => {
+          handleFirestoreError(error, OperationType.LIST, 'complaint_jurisdictions');
+        }
+      );
+
+      const cmpQuery = query(
+        collection(db, 'complaint_daily_logs'),
+        where('userId', '==', profile.uid)
+      );
+      const unsubCmp = onSnapshot(
+        cmpQuery,
+        (snap) => {
+          setEmployeeComplaintLogs(
+            snap.docs.map((d) => d.data() as ComplaintDailyLog)
+          );
+        },
+        (error) => {
+          handleFirestoreError(error, OperationType.LIST, 'complaint_daily_logs');
+        }
+      );
+
       return () => {
         unsubTemplates();
         unsubLogs();
+        unsubJur();
+        unsubCmp();
       };
     } else {
       // Supervisor listeners (strictly scoped by supervisorId)
@@ -159,10 +242,11 @@ const AuthenticatedWorkspace: React.FC = () => {
       const unsubSubs = onSnapshot(
         subQuery,
         (snap) => {
-          const list = snap.docs
-            .map((d) => d.data() as UserProfile)
-            .sort((a, b) => a.name.localeCompare(b.name));
-          setSubordinates(list);
+          setSubordinates(
+            snap.docs
+              .map((d) => d.data() as UserProfile)
+              .sort((a, b) => a.name.localeCompare(b.name))
+          );
         },
         (error) => {
           handleFirestoreError(error, OperationType.LIST, 'users');
@@ -176,8 +260,7 @@ const AuthenticatedWorkspace: React.FC = () => {
       const unsubTeamLogs = onSnapshot(
         teamLogsQuery,
         (snap) => {
-          const list = snap.docs.map((d) => d.data() as WorkLog);
-          setTeamLogs(list);
+          setTeamLogs(snap.docs.map((d) => d.data() as WorkLog));
           setDataLoading(false);
         },
         (error) => {
@@ -186,9 +269,43 @@ const AuthenticatedWorkspace: React.FC = () => {
         }
       );
 
+      const teamJurQuery = query(
+        collection(db, 'complaint_jurisdictions'),
+        where('supervisorId', '==', profile.uid)
+      );
+      const unsubTeamJur = onSnapshot(
+        teamJurQuery,
+        (snap) => {
+          setTeamJurisdictions(
+            snap.docs.map((d) => d.data() as ComplaintJurisdiction)
+          );
+        },
+        (error) => {
+          handleFirestoreError(error, OperationType.LIST, 'complaint_jurisdictions');
+        }
+      );
+
+      const teamCmpQuery = query(
+        collection(db, 'complaint_daily_logs'),
+        where('supervisorId', '==', profile.uid)
+      );
+      const unsubTeamCmp = onSnapshot(
+        teamCmpQuery,
+        (snap) => {
+          setTeamComplaintLogs(
+            snap.docs.map((d) => d.data() as ComplaintDailyLog)
+          );
+        },
+        (error) => {
+          handleFirestoreError(error, OperationType.LIST, 'complaint_daily_logs');
+        }
+      );
+
       return () => {
         unsubSubs();
         unsubTeamLogs();
+        unsubTeamJur();
+        unsubTeamCmp();
       };
     }
   }, [firebaseUser, profile, isAdmin]);
@@ -253,6 +370,8 @@ const AuthenticatedWorkspace: React.FC = () => {
         <AdminDashboard
           users={allUsers}
           logs={allLogs}
+          jurisdictions={allJurisdictions}
+          complaintLogs={allComplaintLogs}
           loading={dataLoading}
           adminUid={firebaseUser.uid}
         />
@@ -263,6 +382,8 @@ const AuthenticatedWorkspace: React.FC = () => {
           supervisor={workspaceProfile}
           subordinates={subordinates}
           teamLogs={teamLogs}
+          teamJurisdictions={teamJurisdictions}
+          teamComplaintLogs={teamComplaintLogs}
           loading={dataLoading}
           mode={activeTab === 'sup-reviews' ? 'reviews' : 'overview'}
         />
@@ -272,19 +393,32 @@ const AuthenticatedWorkspace: React.FC = () => {
           templates={templates}
           loading={dataLoading}
         />
+      ) : activeTab === 'emp-complaints' ? (
+        <ComplaintsView
+          profile={workspaceProfile}
+          jurisdictions={employeeJurisdictions}
+          dailyLogs={employeeComplaintLogs}
+          loading={dataLoading}
+          onGoToWorkLogs={() => setActiveTab('emp-logs')}
+        />
       ) : activeTab === 'emp-logs' ? (
         <WorkLogView
           profile={workspaceProfile}
           templates={templates}
+          jurisdictions={employeeJurisdictions}
           logs={employeeLogs}
           loading={dataLoading}
           onNavigateToTemplates={() => setActiveTab('emp-templates')}
+          onNavigateToComplaints={() => setActiveTab('emp-complaints')}
         />
       ) : (
         <EmployeeDashboard
           logs={employeeLogs}
+          jurisdictions={employeeJurisdictions}
+          complaintLogs={employeeComplaintLogs}
           loading={dataLoading}
           onGoToLogs={() => setActiveTab('emp-logs')}
+          onGoToComplaints={() => setActiveTab('emp-complaints')}
         />
       )}
     </AppShell>

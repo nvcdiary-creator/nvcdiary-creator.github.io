@@ -1,5 +1,4 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
-import { FirebaseError } from 'firebase/app';
 import {
   User,
   onAuthStateChanged,
@@ -9,6 +8,7 @@ import {
 import {
   collection,
   doc,
+  getDoc,
   onSnapshot,
   serverTimestamp,
   writeBatch,
@@ -21,13 +21,13 @@ import {
   handleFirestoreError,
 } from '../firebase';
 import {
-  BranchSupervisorAssignment,
   SCHEMA_LIMITS,
   SupervisorDirectoryEntry,
   UserProfile,
-  NVC_DEPARTMENTS,
   sanitizeString,
 } from '../types';
+
+const CONFIGURED_ADMIN_EMAIL = 'nvcdiary@gmail.com';
 
 interface AuthContextValue {
   firebaseUser: User | null;
@@ -35,10 +35,10 @@ interface AuthContextValue {
   supervisors: SupervisorDirectoryEntry[];
   branchSupervisorIds: Record<string, string>;
   branchAssignmentsLoading: boolean;
-  authLoading: boolean;
-  adminLoading: boolean;
   isAdmin: boolean;
+  adminLoading: boolean;
   adminError: string | null;
+  authLoading: boolean;
   profileLoading: boolean;
   authError: string | null;
   signInWithGoogle: () => Promise<void>;
@@ -61,11 +61,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [supervisors, setSupervisors] = useState<SupervisorDirectoryEntry[]>([]);
   const [branchSupervisorIds, setBranchSupervisorIds] = useState<Record<string, string>>({});
-  const [branchAssignmentsLoading, setBranchAssignmentsLoading] = useState(true);
-  const [authLoading, setAuthLoading] = useState(true);
-  const [adminLoading, setAdminLoading] = useState(true);
+  const [branchAssignmentsLoading, setBranchAssignmentsLoading] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
+  const [adminLoading, setAdminLoading] = useState(false);
   const [adminError, setAdminError] = useState<string | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
   const [profileLoading, setProfileLoading] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
@@ -73,30 +73,30 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const unsub = onAuthStateChanged(auth, (user) => {
       setFirebaseUser(user);
       setAuthLoading(false);
-      setAdminLoading(Boolean(user));
-      setAdminError(null);
       if (!user) {
         setProfile(null);
         setSupervisors([]);
+        setBranchSupervisorIds({});
         setIsAdmin(false);
+        setAdminError(null);
+        setAdminLoading(false);
+        setBranchAssignmentsLoading(false);
         setProfileLoading(false);
       }
     });
     return () => unsub();
   }, []);
 
+  // Verify admin membership (configured email or /admins/{uid})
   useEffect(() => {
-    if (!firebaseUser) {
-      setIsAdmin(false);
-      setAdminLoading(false);
-      setAdminError(null);
-      return;
-    }
+    if (!firebaseUser) return;
 
+    let cancelled = false;
     setAdminError(null);
+
     if (
-      firebaseUser.emailVerified &&
-      firebaseUser.email === 'nvcdiary@gmail.com'
+      firebaseUser.email?.toLowerCase() === CONFIGURED_ADMIN_EMAIL &&
+      firebaseUser.emailVerified
     ) {
       setIsAdmin(true);
       setAdminLoading(false);
@@ -104,43 +104,38 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     setAdminLoading(true);
-    const unsubscribe = onSnapshot(
-      doc(db, 'admins', firebaseUser.uid),
-      (snapshot) => {
-        setIsAdmin(firebaseUser.emailVerified && snapshot.exists());
-        setAdminLoading(false);
-        setAdminError(null);
-      },
-      (error) => {
-        setIsAdmin(false);
-        setAdminLoading(false);
-        if (error instanceof FirebaseError && error.code === 'permission-denied') {
-          setAdminError(
-            'प्रशासक सदस्यता जाँच गर्न Firestore बाट अनुमति आएन। Firebase Console मा हालको firestore.rules प्रकाशित गर्नुहोस् र थप Admin का लागि admins/{UID} कागजात राखिएको सुनिश्चित गर्नुहोस्।'
-          );
-          console.warn('Admin membership check denied; publish the current Firestore rules.');
-          return;
+    getDoc(doc(db, 'admins', firebaseUser.uid))
+      .then((snap) => {
+        if (!cancelled) {
+          setIsAdmin(snap.exists() && firebaseUser.emailVerified);
+          setAdminLoading(false);
         }
-        handleFirestoreError(error, OperationType.GET, `admins/${firebaseUser.uid}`);
-      }
-    );
+      })
+      .catch((error) => {
+        if (!cancelled) {
+          setIsAdmin(false);
+          setAdminLoading(false);
+          setAdminError(
+            error instanceof Error
+              ? `प्रशासक पहिचान जाँच गर्न सकिएन: ${error.message}`
+              : 'प्रशासक पहिचान जाँच गर्न सकिएन।'
+          );
+        }
+      });
 
-    return () => unsubscribe();
+    return () => {
+      cancelled = true;
+    };
   }, [firebaseUser]);
 
-  // Listen to current user's profile and supervisors directory when authenticated
+  // Listen to current user's profile, supervisors directory, and branch_supervisors when authenticated
   useEffect(() => {
-    if (!firebaseUser) {
-      setSupervisors([]);
-      setBranchSupervisorIds({});
-      setBranchAssignmentsLoading(false);
-      return;
-    }
-
-    setBranchAssignmentsLoading(true);
+    if (!firebaseUser) return;
 
     setProfileLoading(true);
+    setBranchAssignmentsLoading(true);
     const userDocPath = `users/${firebaseUser.uid}`;
+
     const unsubProfile = onSnapshot(
       doc(db, 'users', firebaseUser.uid),
       (snap) => {
@@ -170,15 +165,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     );
 
-    const unsubBranchAssignments = onSnapshot(
+    const unsubBranchSupervisors = onSnapshot(
       collection(db, 'branch_supervisors'),
       (snap) => {
-        const assignments: Record<string, string> = {};
-        snap.docs.forEach((branchDoc) => {
-          const assignment = branchDoc.data() as BranchSupervisorAssignment;
-          assignments[assignment.department] = assignment.supervisorId;
-        });
-        setBranchSupervisorIds(assignments);
+        const map: Record<string, string> = {};
+        for (const d of snap.docs) {
+          const data = d.data() as { department?: string; supervisorId?: string };
+          const key = data.department || d.id;
+          if (key && data.supervisorId) {
+            map[key] = data.supervisorId;
+          }
+        }
+        setBranchSupervisorIds(map);
         setBranchAssignmentsLoading(false);
       },
       (error) => {
@@ -190,7 +188,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return () => {
       unsubProfile();
       unsubSupervisors();
-      unsubBranchAssignments();
+      unsubBranchSupervisors();
     };
   }, [firebaseUser]);
 
@@ -218,14 +216,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     department: string;
   }) => {
     if (!firebaseUser) throw new Error('प्रयोगकर्ता प्रमाणित छैन।');
-    if (!NVC_DEPARTMENTS.some((department) => department === input.department)) {
-      throw new Error('कृपया सूचीबाट मान्य शाखा छान्नुहोस्।');
-    }
-
-    const supervisorId = branchSupervisorIds[input.department];
-    if (!supervisorId) {
-      throw new Error('यस शाखाको सुपरीवेक्षक Admin बाट तोकिएको छैन। कृपया प्रशासनलाई सम्पर्क गर्नुहोस्।');
-    }
 
     const uid = firebaseUser.uid;
     const cleanName = sanitizeString(input.name, SCHEMA_LIMITS.NAME_MAX_LEN);
@@ -237,7 +227,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       input.department,
       SCHEMA_LIMITS.DEPARTMENT_MAX_LEN
     );
-    const cleanSupervisorId = sanitizeString(supervisorId, SCHEMA_LIMITS.ID_MAX_LEN);
+    const mappedSupervisorId = sanitizeString(
+      branchSupervisorIds[cleanDepartment] || '',
+      SCHEMA_LIMITS.ID_MAX_LEN
+    );
+
+    if (!mappedSupervisorId) {
+      throw new Error('यस शाखाको सुपरीवेक्षक Admin बाट तोकिएको छैन। कृपया प्रशासनलाई सम्पर्क गर्नुहोस्।');
+    }
 
     const batch = writeBatch(db);
     const userRef = doc(db, 'users', uid);
@@ -247,7 +244,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       name: cleanName,
       designation: cleanDesignation,
       role: 'employee',
-      supervisorId: cleanSupervisorId,
+      supervisorId: mappedSupervisorId,
       department: cleanDepartment,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -272,6 +269,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       input.designation,
       SCHEMA_LIMITS.DESIGNATION_MAX_LEN
     );
+
     const batch = writeBatch(db);
     const userRef = doc(db, 'users', uid);
 
@@ -305,10 +303,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         supervisors,
         branchSupervisorIds,
         branchAssignmentsLoading,
-        authLoading,
-        adminLoading,
         isAdmin,
+        adminLoading,
         adminError,
+        authLoading,
         profileLoading,
         authError,
         signInWithGoogle,
