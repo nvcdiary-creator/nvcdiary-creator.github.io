@@ -79,6 +79,11 @@ export const COMPLAINT_INVESTIGATION_STAGES = [
   'मिसिल अध्ययन तथा अन्य छानविन कार्य',
 ] as const;
 
+export const DAY_TYPES = ['working', 'leave', 'kaaj', 'holiday'] as const;
+export type AttendanceDayType = (typeof DAY_TYPES)[number];
+
+export const ALL_BRANCHES_SCOPE = 'सबै शाखा' as const;
+
 /**
  * Validation constants synchronized verbatim with firebase-blueprint.json & firestore.rules
  */
@@ -91,6 +96,7 @@ export const SCHEMA_LIMITS = {
   TASK_TITLE_MAX_LEN: 200,
   CATEGORY_MAX_LEN: 80,
   REMARKS_MAX_LEN: 500,
+  ATTENDANCE_NOTE_MAX_LEN: 300,
   JURISDICTION_NAME_MAX_LEN: 160,
   COMPLAINT_STAGE_MAX_LEN: 120,
   BS_DATE_PATTERN: /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/,
@@ -99,11 +105,40 @@ export const SCHEMA_LIMITS = {
   QUANTITY_MAX: 1000,
   MINUTES_MIN: 1,
   MINUTES_MAX: 1440,
+  DEFAULT_MINUTES_MIN: 0,
+  DEFAULT_MINUTES_MAX: 1440,
   INITIAL_PENDING_MIN: 0,
   INITIAL_PENDING_MAX: 100000,
   COMPLAINT_COUNT_MIN: 0,
   COMPLAINT_COUNT_MAX: 10000,
 } as const;
+
+export interface AttendanceLog {
+  id: string;
+  userId: string;
+  supervisorId: string;
+  employeeName: string;
+  bsDate: string; // YYYY-MM-DD
+  bsYearMonth: string; // YYYY-MM
+  dayType: AttendanceDayType;
+  note: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface StandardBranchTask {
+  id: string;
+  department: string; // One of NVC_DEPARTMENTS or ALL_BRANCHES_SCOPE
+  taskTitle: string;
+  category: string;
+  isMandatory: boolean;
+  defaultMinutes: number;
+  createdBy: string;
+  createdByName: string;
+  createdByRole: 'admin' | 'supervisor';
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
 
 export interface UserProfile {
   uid: string;

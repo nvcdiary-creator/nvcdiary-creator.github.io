@@ -1,6 +1,7 @@
 import {
   deleteDoc,
   doc,
+  getDoc,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -8,10 +9,17 @@ import {
 } from 'firebase/firestore';
 import { OperationType, db, handleFirestoreError } from '../firebase';
 import {
+  ALL_BRANCHES_SCOPE,
+  AttendanceDayType,
+  AttendanceLog,
   ComplaintDailyLog,
+  ComplaintJurisdiction,
   JurisdictionType,
+  NVC_DEPARTMENTS,
   SCHEMA_LIMITS,
+  StandardBranchTask,
   UserProfile,
+  UserRole,
   WorkLog,
   WorkLogTaskType,
   generateSafeId,
@@ -619,5 +627,494 @@ export async function approveComplaintDailyLogsBatch(
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, 'complaint_daily_logs');
+  }
+}
+
+// --- Attendance / Day-Status Logs (बिदा / काज / सार्वजनिक बिदा) ---
+
+export async function upsertAttendanceLog(
+  profile: UserProfile,
+  input: {
+    bsDate: string;
+    dayType: AttendanceDayType;
+    note: string;
+  }
+): Promise<void> {
+  const parsed = parseBsDate(input.bsDate);
+  if (!parsed) {
+    throw new Error('कृपया मान्य विक्रम संवत् मिति (YYYY-MM-DD) छान्नुहोस्।');
+  }
+
+  const bsDate = input.bsDate.trim();
+  const bsYearMonth = bsDate.slice(0, 7);
+  const cleanNote = sanitizeString(input.note, SCHEMA_LIMITS.ATTENDANCE_NOTE_MAX_LEN);
+  const cleanName = sanitizeString(profile.name, SCHEMA_LIMITS.NAME_MAX_LEN);
+  const id = `att_${profile.uid}_${bsDate}`.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, SCHEMA_LIMITS.ID_MAX_LEN);
+  const ref = doc(db, 'attendance_logs', id);
+
+  try {
+    const snap = await getDoc(ref);
+    if (input.dayType === 'working' && !cleanNote) {
+      if (snap.exists()) {
+        await deleteDoc(ref);
+      }
+      return;
+    }
+
+    if (snap.exists()) {
+      await updateDoc(ref, {
+        employeeName: cleanName,
+        dayType: input.dayType,
+        note: cleanNote,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        id,
+        userId: profile.uid,
+        supervisorId: profile.supervisorId || '',
+        employeeName: cleanName,
+        bsDate,
+        bsYearMonth,
+        dayType: input.dayType,
+        note: cleanNote,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `attendance_logs/${id}`);
+  }
+}
+
+export async function deleteAttendanceLog(recordId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'attendance_logs', recordId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `attendance_logs/${recordId}`);
+  }
+}
+
+// --- Standard Branch Tasks (केन्द्रीय तथा शाखा मानक कार्य सूची) ---
+
+export interface CreateStandardTaskInput {
+  department: string;
+  taskTitle: string;
+  category: string;
+  isMandatory: boolean;
+  defaultMinutes: number;
+  createdBy: string;
+  createdByName: string;
+  createdByRole: 'admin' | 'supervisor';
+}
+
+export async function createStandardBranchTask(
+  input: CreateStandardTaskInput
+): Promise<void> {
+  const cleanDept = sanitizeString(input.department, SCHEMA_LIMITS.DEPARTMENT_MAX_LEN);
+  const cleanTitle = sanitizeString(input.taskTitle, SCHEMA_LIMITS.TASK_TITLE_MAX_LEN);
+  const cleanCategory = sanitizeString(input.category, SCHEMA_LIMITS.CATEGORY_MAX_LEN);
+  const cleanCreatorName = sanitizeString(input.createdByName, SCHEMA_LIMITS.NAME_MAX_LEN);
+
+  const isValidDept =
+    cleanDept === ALL_BRANCHES_SCOPE ||
+    (NVC_DEPARTMENTS as readonly string[]).includes(cleanDept);
+  if (!isValidDept) {
+    throw new Error('कृपया मान्य शाखा छान्नुहोस्।');
+  }
+  if (!cleanTitle || !cleanCategory) {
+    throw new Error('मानक कार्यको शीर्षक र वर्ग अनिवार्य छ।');
+  }
+
+  const defaultMinutes = Math.min(
+    SCHEMA_LIMITS.DEFAULT_MINUTES_MAX,
+    Math.max(SCHEMA_LIMITS.DEFAULT_MINUTES_MIN, Math.round(input.defaultMinutes || 0))
+  );
+
+  const id = generateSafeId('std');
+
+  try {
+    await setDoc(doc(db, 'standard_tasks', id), {
+      id,
+      department: cleanDept,
+      taskTitle: cleanTitle,
+      category: cleanCategory,
+      isMandatory: Boolean(input.isMandatory),
+      defaultMinutes,
+      createdBy: input.createdBy,
+      createdByName: cleanCreatorName || 'प्रशासन',
+      createdByRole: input.createdByRole,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `standard_tasks/${id}`);
+  }
+}
+
+export async function updateStandardBranchTask(
+  task: StandardBranchTask,
+  updates: {
+    department?: string;
+    taskTitle: string;
+    category: string;
+    isMandatory: boolean;
+    defaultMinutes: number;
+  },
+  actorRole: 'admin' | 'supervisor'
+): Promise<void> {
+  const cleanTitle = sanitizeString(updates.taskTitle, SCHEMA_LIMITS.TASK_TITLE_MAX_LEN);
+  const cleanCategory = sanitizeString(updates.category, SCHEMA_LIMITS.CATEGORY_MAX_LEN);
+  if (!cleanTitle || !cleanCategory) {
+    throw new Error('मानक कार्यको शीर्षक र वर्ग अनिवार्य छ।');
+  }
+
+  const defaultMinutes = Math.min(
+    SCHEMA_LIMITS.DEFAULT_MINUTES_MAX,
+    Math.max(SCHEMA_LIMITS.DEFAULT_MINUTES_MIN, Math.round(updates.defaultMinutes || 0))
+  );
+
+  const payload: Record<string, unknown> = {
+    taskTitle: cleanTitle,
+    category: cleanCategory,
+    isMandatory: Boolean(updates.isMandatory),
+    defaultMinutes,
+    updatedAt: serverTimestamp(),
+  };
+
+  if (actorRole === 'admin' && updates.department) {
+    const cleanDept = sanitizeString(updates.department, SCHEMA_LIMITS.DEPARTMENT_MAX_LEN);
+    const isValidDept =
+      cleanDept === ALL_BRANCHES_SCOPE ||
+      (NVC_DEPARTMENTS as readonly string[]).includes(cleanDept);
+    if (!isValidDept) {
+      throw new Error('कृपया मान्य शाखा छान्नुहोस्।');
+    }
+    payload.department = cleanDept;
+  }
+
+  try {
+    await updateDoc(doc(db, 'standard_tasks', task.id), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `standard_tasks/${task.id}`);
+  }
+}
+
+export async function deleteStandardBranchTask(taskId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'standard_tasks', taskId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `standard_tasks/${taskId}`);
+  }
+}
+
+// --- Admin Governance: Branch Transfers, Role Changes & Branch Head Mapping ---
+
+type BatchMutation = (batch: ReturnType<typeof writeBatch>) => void;
+
+async function commitBatchMutations(mutations: BatchMutation[]): Promise<void> {
+  for (let i = 0; i < mutations.length; i += 350) {
+    const batch = writeBatch(db);
+    for (const mutate of mutations.slice(i, i + 350)) {
+      mutate(batch);
+    }
+    await batch.commit();
+  }
+}
+
+function enqueueEmployeeSupervisorSync(
+  mutations: BatchMutation[],
+  employeeUid: string,
+  newSupervisorId: string,
+  workLogs: WorkLog[],
+  jurisdictions: ComplaintJurisdiction[],
+  complaintLogs: ComplaintDailyLog[],
+  attendanceLogs: AttendanceLog[]
+) {
+  for (const log of workLogs) {
+    if (
+      log.userId === employeeUid &&
+      log.status !== 'reviewed' &&
+      log.supervisorId !== newSupervisorId
+    ) {
+      mutations.push((b) =>
+        b.update(doc(db, 'work_logs', log.id), {
+          supervisorId: newSupervisorId,
+          updatedAt: serverTimestamp(),
+        })
+      );
+    }
+  }
+  for (const jur of jurisdictions) {
+    if (jur.userId === employeeUid && jur.supervisorId !== newSupervisorId) {
+      mutations.push((b) =>
+        b.update(doc(db, 'complaint_jurisdictions', jur.id), {
+          supervisorId: newSupervisorId,
+          updatedAt: serverTimestamp(),
+        })
+      );
+    }
+  }
+  for (const rec of complaintLogs) {
+    if (
+      rec.userId === employeeUid &&
+      rec.status !== 'reviewed' &&
+      rec.supervisorId !== newSupervisorId
+    ) {
+      mutations.push((b) =>
+        b.update(doc(db, 'complaint_daily_logs', rec.id), {
+          supervisorId: newSupervisorId,
+          updatedAt: serverTimestamp(),
+        })
+      );
+    }
+  }
+  for (const att of attendanceLogs) {
+    if (att.userId === employeeUid && att.supervisorId !== newSupervisorId) {
+      mutations.push((b) =>
+        b.update(doc(db, 'attendance_logs', att.id), {
+          supervisorId: newSupervisorId,
+          updatedAt: serverTimestamp(),
+        })
+      );
+    }
+  }
+}
+
+export interface AdminUpdateUserInput {
+  targetUser: UserProfile;
+  newDepartment: string;
+  newRole: UserRole;
+  newDesignation: string;
+  assignAsBranchHead?: boolean;
+  branchSupervisorIds: Record<string, string>;
+  allUsers: UserProfile[];
+  workLogs: WorkLog[];
+  jurisdictions: ComplaintJurisdiction[];
+  complaintLogs: ComplaintDailyLog[];
+  attendanceLogs: AttendanceLog[];
+}
+
+export async function adminUpdateUserBranchAndRole(
+  input: AdminUpdateUserInput
+): Promise<void> {
+  const {
+    targetUser,
+    newDepartment,
+    newRole,
+    newDesignation,
+    assignAsBranchHead = false,
+    branchSupervisorIds,
+    allUsers,
+    workLogs,
+    jurisdictions,
+    complaintLogs,
+    attendanceLogs,
+  } = input;
+
+  if (!(NVC_DEPARTMENTS as readonly string[]).includes(newDepartment)) {
+    throw new Error('कृपया मान्य शाखा छान्नुहोस्।');
+  }
+  const cleanDesignation =
+    sanitizeString(newDesignation, SCHEMA_LIMITS.DESIGNATION_MAX_LEN) ||
+    targetUser.designation;
+
+  // Primary atomic batch for profile + directory + branch_supervisors
+  const primaryBatch = writeBatch(db);
+  const userRef = doc(db, 'users', targetUser.uid);
+  const supDirRef = doc(db, 'supervisors_directory', targetUser.uid);
+
+  const oldBranchHeadUid = branchSupervisorIds[targetUser.department];
+  const wasHeadOfOldBranch = oldBranchHeadUid === targetUser.uid;
+  const oldBranchChanged = targetUser.department !== newDepartment;
+
+  let resolvedSupervisorId = '';
+
+  if (newRole === 'supervisor') {
+    resolvedSupervisorId = '';
+    primaryBatch.update(userRef, {
+      department: newDepartment,
+      role: 'supervisor',
+      designation: cleanDesignation,
+      supervisorId: '',
+      updatedAt: serverTimestamp(),
+    });
+    primaryBatch.set(supDirRef, {
+      uid: targetUser.uid,
+      name: targetUser.name,
+      designation: cleanDesignation,
+      department: newDepartment,
+      updatedAt: serverTimestamp(),
+    });
+
+    if (wasHeadOfOldBranch && oldBranchChanged) {
+      primaryBatch.delete(doc(db, 'branch_supervisors', targetUser.department));
+    }
+    if (assignAsBranchHead || !branchSupervisorIds[newDepartment]) {
+      primaryBatch.set(doc(db, 'branch_supervisors', newDepartment), {
+        department: newDepartment,
+        supervisorId: targetUser.uid,
+      });
+    }
+  } else {
+    resolvedSupervisorId = branchSupervisorIds[newDepartment] || '';
+    if (resolvedSupervisorId === targetUser.uid) {
+      resolvedSupervisorId = '';
+    }
+    primaryBatch.update(userRef, {
+      department: newDepartment,
+      role: 'employee',
+      designation: cleanDesignation,
+      supervisorId: resolvedSupervisorId,
+      updatedAt: serverTimestamp(),
+    });
+    if (targetUser.role === 'supervisor') {
+      primaryBatch.delete(supDirRef);
+    }
+    if (wasHeadOfOldBranch) {
+      primaryBatch.delete(doc(db, 'branch_supervisors', targetUser.department));
+    }
+  }
+
+  try {
+    await primaryBatch.commit();
+
+    // Secondary batches: sync supervisorId on transferred employee's active records,
+    // or on branch employees if user was promoted/assigned as head of newDepartment
+    const followUpMutations: BatchMutation[] = [];
+    if (newRole === 'employee') {
+      enqueueEmployeeSupervisorSync(
+        followUpMutations,
+        targetUser.uid,
+        resolvedSupervisorId,
+        workLogs,
+        jurisdictions,
+        complaintLogs,
+        attendanceLogs
+      );
+    } else if (assignAsBranchHead || !branchSupervisorIds[newDepartment]) {
+      const branchEmployees = allUsers.filter(
+        (u) =>
+          u.uid !== targetUser.uid &&
+          u.role === 'employee' &&
+          u.department === newDepartment
+      );
+      for (const emp of branchEmployees) {
+        if (emp.supervisorId !== targetUser.uid) {
+          followUpMutations.push((b) =>
+            b.update(doc(db, 'users', emp.uid), {
+              supervisorId: targetUser.uid,
+              updatedAt: serverTimestamp(),
+            })
+          );
+        }
+        enqueueEmployeeSupervisorSync(
+          followUpMutations,
+          emp.uid,
+          targetUser.uid,
+          workLogs,
+          jurisdictions,
+          complaintLogs,
+          attendanceLogs
+        );
+      }
+    }
+
+    if (followUpMutations.length > 0) {
+      await commitBatchMutations(followUpMutations);
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `users/${targetUser.uid}`);
+  }
+}
+
+export async function adminAssignBranchHead(input: {
+  department: string;
+  supervisorUser: UserProfile;
+  branchSupervisorIds: Record<string, string>;
+  allUsers: UserProfile[];
+  workLogs: WorkLog[];
+  jurisdictions: ComplaintJurisdiction[];
+  complaintLogs: ComplaintDailyLog[];
+  attendanceLogs: AttendanceLog[];
+}): Promise<void> {
+  const {
+    department,
+    supervisorUser,
+    branchSupervisorIds,
+    allUsers,
+    workLogs,
+    jurisdictions,
+    complaintLogs,
+    attendanceLogs,
+  } = input;
+
+  if (!(NVC_DEPARTMENTS as readonly string[]).includes(department)) {
+    throw new Error('कृपया मान्य शाखा छान्नुहोस्।');
+  }
+
+  const primaryBatch = writeBatch(db);
+  primaryBatch.update(doc(db, 'users', supervisorUser.uid), {
+    role: 'supervisor',
+    department,
+    supervisorId: '',
+    updatedAt: serverTimestamp(),
+  });
+  primaryBatch.set(doc(db, 'supervisors_directory', supervisorUser.uid), {
+    uid: supervisorUser.uid,
+    name: supervisorUser.name,
+    designation: supervisorUser.designation,
+    department,
+    updatedAt: serverTimestamp(),
+  });
+  if (
+    supervisorUser.department !== department &&
+    branchSupervisorIds[supervisorUser.department] === supervisorUser.uid
+  ) {
+    primaryBatch.delete(doc(db, 'branch_supervisors', supervisorUser.department));
+  }
+  primaryBatch.set(doc(db, 'branch_supervisors', department), {
+    department,
+    supervisorId: supervisorUser.uid,
+  });
+
+  try {
+    await primaryBatch.commit();
+
+    const followUpMutations: BatchMutation[] = [];
+    const branchEmployees = allUsers.filter(
+      (u) =>
+        u.uid !== supervisorUser.uid &&
+        u.role === 'employee' &&
+        u.department === department
+    );
+    for (const emp of branchEmployees) {
+      if (emp.supervisorId !== supervisorUser.uid) {
+        followUpMutations.push((b) =>
+          b.update(doc(db, 'users', emp.uid), {
+            supervisorId: supervisorUser.uid,
+            updatedAt: serverTimestamp(),
+          })
+        );
+      }
+      enqueueEmployeeSupervisorSync(
+        followUpMutations,
+        emp.uid,
+        supervisorUser.uid,
+        workLogs,
+        jurisdictions,
+        complaintLogs,
+        attendanceLogs
+      );
+    }
+    if (followUpMutations.length > 0) {
+      await commitBatchMutations(followUpMutations);
+    }
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.WRITE,
+      `branch_supervisors/${department}`
+    );
   }
 }

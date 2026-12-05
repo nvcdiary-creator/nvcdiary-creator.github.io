@@ -1,28 +1,48 @@
 import React, { useState } from 'react';
-import { Check, Edit2, ListPlus, Plus, Sparkles, Trash2, X } from 'lucide-react';
+import {
+  Building2,
+  Check,
+  CopyPlus,
+  Edit2,
+  ListPlus,
+  Plus,
+  Sparkles,
+  Trash2,
+  X,
+} from 'lucide-react';
 import {
   addStarterTaskTemplates,
   createTaskTemplate,
   deleteTaskTemplate,
   updateTaskTemplate,
 } from '../services/firestoreService';
-import { SCHEMA_LIMITS, TASK_CATEGORIES, TaskTemplate } from '../types';
-import { toNepaliDigits } from '../utils/nepaliCalendar';
+import {
+  SCHEMA_LIMITS,
+  StandardBranchTask,
+  TASK_CATEGORIES,
+  TaskTemplate,
+} from '../types';
+import { formatDurationNepali, toNepaliDigits } from '../utils/nepaliCalendar';
 
 interface TaskTemplatesViewProps {
   userId: string;
+  department: string;
   templates: TaskTemplate[];
+  standardTasks: StandardBranchTask[];
   loading: boolean;
 }
 
 export const TaskTemplatesView: React.FC<TaskTemplatesViewProps> = ({
   userId,
+  department,
   templates,
+  standardTasks,
   loading,
 }) => {
   const [taskTitle, setTaskTitle] = useState('');
   const [category, setCategory] = useState<string>(TASK_CATEGORIES[0]);
   const [saving, setSaving] = useState(false);
+  const [copyingId, setCopyingId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState('');
   const [editCategory, setEditCategory] = useState<string>(TASK_CATEGORIES[0]);
@@ -55,6 +75,18 @@ export const TaskTemplatesView: React.FC<TaskTemplatesViewProps> = ({
       setError(err instanceof Error ? err.message : 'नमूना सूची थप्न सकिएन।');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleCopyStandardTask = async (std: StandardBranchTask) => {
+    setError(null);
+    setCopyingId(std.id);
+    try {
+      await createTaskTemplate(userId, std.taskTitle, std.category);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'प्रतिलिपि गर्न सकिएन।');
+    } finally {
+      setCopyingId(null);
     }
   };
 
@@ -93,8 +125,8 @@ export const TaskTemplatesView: React.FC<TaskTemplatesViewProps> = ({
         <div>
           <h2 className="text-xl font-bold text-slate-900">दैनिक कार्य सूची (Master Task List)</h2>
           <p className="mt-1 text-sm text-slate-600">
-            तपाईंले नियमित रूपमा सम्पादन गर्ने दैनिक जिम्मेवारीहरूको व्यक्तिगत सूची यहाँ व्यवस्थापन
-            गर्नुहोस्।
+            प्रशासन/शाखा प्रमुखले तोकेको मानक कार्यसूची तथा तपाईंको व्यक्तिगत नियमित कार्य यहाँ
+            व्यवस्थापन गर्नुहोस्।
           </p>
         </div>
         {templates.length === 0 && !loading && (
@@ -110,13 +142,90 @@ export const TaskTemplatesView: React.FC<TaskTemplatesViewProps> = ({
         )}
       </div>
 
+      {/* Standard Branch / Org-Wide Tasks */}
+      {standardTasks.length > 0 && (
+        <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+          <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <Building2 className="w-4 h-4 text-[#1e3a8a]" />
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900">
+                  केन्द्रीय तथा शाखा मानक कार्यसूची ({toNepaliDigits(standardTasks.length)})
+                </h3>
+                <p className="text-xs text-slate-500">
+                  {department} · दैनिक कार्य सम्पादन फारममा स्वतः उपलब्ध हुन्छ
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="divide-y divide-slate-100">
+            {standardTasks.map((std, idx) => {
+              const alreadyCopied = templates.some(
+                (t) => t.taskTitle.trim().toLowerCase() === std.taskTitle.trim().toLowerCase()
+              );
+              return (
+                <div
+                  key={std.id}
+                  className="px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/70"
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-medium text-slate-900">
+                      <span className="tabular-nums text-slate-400 mr-2">
+                        {toNepaliDigits(idx + 1)}.
+                      </span>
+                      {std.taskTitle}
+                    </p>
+                    <div className="mt-0.5 text-xs text-slate-500 flex items-center gap-2 flex-wrap">
+                      <span
+                        className={`font-semibold ${
+                          std.isMandatory ? 'text-[#dc2626]' : 'text-[#1e3a8a]'
+                        }`}
+                      >
+                        {std.isMandatory ? 'अनिवार्य मानक कार्य' : 'मानक कार्य'}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span>{std.category}</span>
+                      <span aria-hidden="true">·</span>
+                      <span>{std.department}</span>
+                      {std.defaultMinutes > 0 && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span>सुझाव समय: {formatDurationNepali(std.defaultMinutes)}</span>
+                        </>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="shrink-0">
+                    {alreadyCopied ? (
+                      <span className="text-xs font-medium text-emerald-700">व्यक्तिगत सूचीमा छ</span>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={copyingId === std.id}
+                        onClick={() => handleCopyStandardTask(std)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#1e3a8a] bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+                      >
+                        <CopyPlus className="w-3.5 h-3.5" />
+                        व्यक्तिगत सूचीमा थप्नुहोस्
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
       {/* Add New Template Form */}
       <form
         onSubmit={handleAdd}
         className="bg-white border border-slate-200 rounded-xl p-5"
       >
         <h3 className="text-sm font-semibold text-slate-900 mb-3">
-          नयाँ नियमित कार्य थप्नुहोस्
+          व्यक्तिगत नियमित कार्य थप्नुहोस्
         </h3>
         {error && (
           <div className="mb-3 p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700">
@@ -175,7 +284,7 @@ export const TaskTemplatesView: React.FC<TaskTemplatesViewProps> = ({
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
           <h3 className="text-sm font-semibold text-slate-900">
-            तपाईंको सूचीकृत कार्यहरू ({toNepaliDigits(templates.length)})
+            तपाईंको व्यक्तिगत सूचीकृत कार्यहरू ({toNepaliDigits(templates.length)})
           </h3>
         </div>
 
@@ -189,7 +298,7 @@ export const TaskTemplatesView: React.FC<TaskTemplatesViewProps> = ({
           <div className="p-10 text-center">
             <ListPlus className="w-10 h-10 text-slate-300 mx-auto" />
             <p className="mt-3 text-sm font-medium text-slate-700">
-              हालसम्म कुनै नियमित कार्य सूचीकृत गरिएको छैन
+              हालसम्म कुनै व्यक्तिगत कार्य सूचीकृत गरिएको छैन
             </p>
             <p className="mt-1 text-xs text-slate-500">
               माथिको फारमबाट नियमित कार्य थप्नुहोस् वा नमूना सूची प्रयोग गर्नुहोस्।

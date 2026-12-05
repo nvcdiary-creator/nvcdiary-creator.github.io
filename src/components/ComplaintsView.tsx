@@ -10,8 +10,20 @@ import {
   Plus,
   Send,
   Trash2,
+  TrendingUp,
   X,
 } from 'lucide-react';
+import {
+  Bar,
+  CartesianGrid,
+  ComposedChart,
+  Legend,
+  Line,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
 import {
   createComplaintDailyLog,
   createComplaintJurisdiction,
@@ -32,9 +44,25 @@ import {
   WorkLogStatus,
 } from '../types';
 import {
+  computeComplaintMonthlyTrend,
+  computeJurisdictionPeriodBreakdown,
+  resolveTrendYearMonths,
+} from '../utils/complaintAnalytics';
+import {
+  FISCAL_QUARTER_LABELS,
+  FISCAL_TRIMESTER_LABELS,
+  FiscalQuarter,
+  FiscalTrimester,
   formatBsDisplay,
+  formatBsYearMonth,
+  formatFiscalYearLabel,
+  getAvailableFiscalStartYears,
+  getBsFiscalYearForDate,
   getBsMonthRange,
   getBsWeekRange,
+  getFiscalQuarterRange,
+  getFiscalTrimesterRange,
+  getFiscalYearRange,
   getTodayBs,
   toNepaliDigits,
 } from '../utils/nepaliCalendar';
@@ -49,7 +77,14 @@ interface ComplaintsViewProps {
   onGoToWorkLogs: () => void;
 }
 
-type RangeFilter = 'today' | 'week' | 'month' | 'all';
+type RangeFilter =
+  | 'today'
+  | 'week'
+  | 'month'
+  | 'fiscal_year'
+  | 'trimester'
+  | 'quarter'
+  | 'all';
 
 const STATUS_LABELS: Record<WorkLogStatus, { text: string; colorClass: string }> = {
   draft: { text: 'मस्यौदा (Draft)', colorClass: 'text-amber-700' },
@@ -96,11 +131,100 @@ export const ComplaintsView: React.FC<ComplaintsViewProps> = ({
 
   // --- Filter State ---
   const [rangeFilter, setRangeFilter] = useState<RangeFilter>('month');
+  const [fiscalYear, setFiscalYear] = useState<number>(() => getBsFiscalYearForDate(todayBs));
+  const [trimester, setTrimester] = useState<FiscalTrimester>('t1');
+  const [quarter, setQuarter] = useState<FiscalQuarter>('q1');
   const [jurisdictionFilter, setJurisdictionFilter] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | WorkLogStatus>('all');
   const [searchText, setSearchText] = useState('');
 
-  // Compute live running balance per jurisdiction
+  const availableFiscalYears = useMemo(() => getAvailableFiscalStartYears(), []);
+
+  const periodBounds = useMemo<{
+    startBs?: string;
+    endBs?: string;
+    yearMonths?: string[];
+    label: string;
+  }>(() => {
+    if (rangeFilter === 'today') {
+      return {
+        startBs: todayBs,
+        endBs: todayBs,
+        label: `आज (${formatBsDisplay(todayBs)})`,
+      };
+    }
+    if (rangeFilter === 'week') {
+      const range = getBsWeekRange(todayBs);
+      return {
+        startBs: range.start,
+        endBs: range.end,
+        label: `${formatBsDisplay(range.start)} – ${formatBsDisplay(range.end)}`,
+      };
+    }
+    if (rangeFilter === 'month') {
+      const range = getBsMonthRange(todayBs);
+      return {
+        startBs: range.start,
+        endBs: range.end,
+        label: formatBsYearMonth(range.yearMonth),
+      };
+    }
+    if (rangeFilter === 'fiscal_year') {
+      const fy = getFiscalYearRange(fiscalYear);
+      return {
+        startBs: fy.start,
+        endBs: fy.end,
+        yearMonths: fy.yearMonths,
+        label: fy.label,
+      };
+    }
+    if (rangeFilter === 'trimester') {
+      const tr = getFiscalTrimesterRange(fiscalYear, trimester);
+      return {
+        startBs: tr.start,
+        endBs: tr.end,
+        yearMonths: tr.yearMonths,
+        label: tr.label,
+      };
+    }
+    if (rangeFilter === 'quarter') {
+      const qt = getFiscalQuarterRange(fiscalYear, quarter);
+      return {
+        startBs: qt.start,
+        endBs: qt.end,
+        yearMonths: qt.yearMonths,
+        label: qt.label,
+      };
+    }
+    return { label: 'सबै अवधि' };
+  }, [rangeFilter, todayBs, fiscalYear, trimester, quarter]);
+
+  // Compute live running balance + period Opening/Added/Settled/Closing/Rate per jurisdiction
+  const periodBreakdownRows = useMemo(
+    () =>
+      computeJurisdictionPeriodBreakdown(
+        jurisdictions,
+        dailyLogs,
+        periodBounds.startBs,
+        periodBounds.endBs
+      ),
+    [jurisdictions, dailyLogs, periodBounds.startBs, periodBounds.endBs]
+  );
+
+  const periodRowById = useMemo(
+    () => new Map(periodBreakdownRows.map((row) => [row.jurisdiction.id, row])),
+    [periodBreakdownRows]
+  );
+
+  const monthlyTrendData = useMemo(() => {
+    const targetMonths = resolveTrendYearMonths(
+      periodBounds.startBs,
+      periodBounds.endBs,
+      periodBounds.yearMonths
+    );
+    return computeComplaintMonthlyTrend(jurisdictions, dailyLogs, targetMonths);
+  }, [jurisdictions, dailyLogs, periodBounds]);
+
   const jurisdictionSummaries = useMemo(() => {
     return jurisdictions.map((jur) => {
       const logsForJur = dailyLogs.filter((l) => l.jurisdictionId === jur.id);
@@ -387,17 +511,12 @@ export const ComplaintsView: React.FC<ComplaintsViewProps> = ({
   };
 
   const filteredRecords = useMemo(() => {
-    const weekRange = getBsWeekRange(todayBs);
-    const monthRange = getBsMonthRange(todayBs);
     const q = searchText.trim().toLowerCase();
 
     return dailyLogs
       .filter((r) => {
-        if (rangeFilter === 'today' && r.bsDate !== todayBs) return false;
-        if (rangeFilter === 'week' && (r.bsDate < weekRange.start || r.bsDate > weekRange.end)) {
-          return false;
-        }
-        if (rangeFilter === 'month' && r.bsYearMonth !== monthRange.yearMonth) return false;
+        if (periodBounds.startBs && r.bsDate < periodBounds.startBs) return false;
+        if (periodBounds.endBs && r.bsDate > periodBounds.endBs) return false;
         if (jurisdictionFilter !== 'all' && r.jurisdictionId !== jurisdictionFilter) return false;
         if (statusFilter !== 'all' && r.status !== statusFilter) return false;
         if (
@@ -410,7 +529,7 @@ export const ComplaintsView: React.FC<ComplaintsViewProps> = ({
         return true;
       })
       .sort((a, b) => b.bsDate.localeCompare(a.bsDate));
-  }, [dailyLogs, rangeFilter, jurisdictionFilter, statusFilter, searchText, todayBs]);
+  }, [dailyLogs, periodBounds, jurisdictionFilter, statusFilter, searchText]);
 
   const draftRecordsInView = useMemo(
     () => filteredRecords.filter((r) => r.status === 'draft'),
@@ -643,16 +762,104 @@ export const ComplaintsView: React.FC<ComplaintsViewProps> = ({
         )}
       </section>
 
-      {/* Section 2: Assigned Jurisdictions Setup & Balance Table */}
+      {/* Period Analysis Filter (Fiscal Year / Trimester / Quarter / Month / Week) */}
+      <section className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-3">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="inline-flex flex-wrap p-1 bg-slate-100 rounded-lg gap-1">
+            {(
+              [
+                { id: 'today', label: 'आज' },
+                { id: 'week', label: 'यो हप्ता' },
+                { id: 'month', label: 'यो महिना' },
+                { id: 'fiscal_year', label: 'आर्थिक वर्ष' },
+                { id: 'trimester', label: 'चौमासिक' },
+                { id: 'quarter', label: 'त्रैमासिक' },
+                { id: 'all', label: 'सबै अवधि' },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setRangeFilter(tab.id)}
+                className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  rangeFilter === tab.id
+                    ? 'bg-white text-[#1e3a8a] shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {(rangeFilter === 'fiscal_year' ||
+              rangeFilter === 'trimester' ||
+              rangeFilter === 'quarter') && (
+              <select
+                aria-label="आर्थिक वर्ष छान्नुहोस्"
+                value={fiscalYear}
+                onChange={(e) => setFiscalYear(Number(e.target.value))}
+                className="px-3 py-1.5 text-xs font-semibold border border-slate-300 rounded-lg bg-white text-slate-800"
+              >
+                {availableFiscalYears.map((fy) => (
+                  <option key={fy} value={fy}>
+                    {formatFiscalYearLabel(fy)}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            {rangeFilter === 'trimester' && (
+              <select
+                aria-label="चौमासिक छान्नुहोस्"
+                value={trimester}
+                onChange={(e) => setTrimester(e.target.value as FiscalTrimester)}
+                className="px-3 py-1.5 text-xs font-semibold border border-slate-300 rounded-lg bg-white text-slate-800"
+              >
+                {(Object.keys(FISCAL_TRIMESTER_LABELS) as FiscalTrimester[]).map((t) => (
+                  <option key={t} value={t}>
+                    {FISCAL_TRIMESTER_LABELS[t]}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            {rangeFilter === 'quarter' && (
+              <select
+                aria-label="त्रैमासिक छान्नुहोस्"
+                value={quarter}
+                onChange={(e) => setQuarter(e.target.value as FiscalQuarter)}
+                className="px-3 py-1.5 text-xs font-semibold border border-slate-300 rounded-lg bg-white text-slate-800"
+              >
+                {(Object.keys(FISCAL_QUARTER_LABELS) as FiscalQuarter[]).map((qKey) => (
+                  <option key={qKey} value={qKey}>
+                    {FISCAL_QUARTER_LABELS[qKey]}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            <span className="text-xs text-slate-500 tabular-nums">
+              अवधि: <strong className="text-slate-800">{periodBounds.label}</strong>
+            </span>
+          </div>
+        </div>
+      </section>
+
+      {/* Section 2: Assigned Jurisdictions Setup & Period Breakdown Table */}
       <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         <div className="p-5 border-b border-slate-200">
-          <h3 className="text-sm font-semibold text-slate-900">
-            जिम्मेवारी तोकिएका मन्त्रालय, निकाय र प्रदेश ({toNepaliDigits(jurisdictions.length)})
-          </h3>
-          <p className="text-xs text-slate-500 mt-0.5">
-            तपाईंले छानविन गर्ने मन्त्रालय, निकाय वा प्रदेश र सुरुको बाँकी उजुरी मौज्दात यहाँ
-            व्यवस्थापन गर्नुहोस्।
-          </p>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900">
+                जिम्मेवारी तोकिएका मन्त्रालय, निकाय र प्रदेश ({toNepaliDigits(jurisdictions.length)})
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                छानिएको अवधि ({periodBounds.label}) का लागि अघिल्लो मौज्दात, थप प्राप्त, फर्छ्यौट, बाँकी मौज्दात र फर्छ्यौट दर (%)।
+              </p>
+            </div>
+          </div>
 
           {jurisdictionError && (
             <div className="mt-3 p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700">
@@ -783,21 +990,29 @@ export const ComplaintsView: React.FC<ComplaintsViewProps> = ({
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[700px] text-left text-xs">
+            <table className="w-full min-w-[840px] text-left text-xs">
               <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
                 <tr>
                   <th className="px-5 py-3 font-semibold">मन्त्रालय / निकाय / प्रदेश</th>
                   <th className="px-4 py-3 font-semibold">प्रकार</th>
-                  <th className="px-4 py-3 font-semibold text-right">सुरु मौज्दात</th>
-                  <th className="px-4 py-3 font-semibold text-right">प्राप्त (+)</th>
+                  <th className="px-4 py-3 font-semibold text-right">अघिल्लो मौज्दात</th>
+                  <th className="px-4 py-3 font-semibold text-right">थप प्राप्त (+)</th>
                   <th className="px-4 py-3 font-semibold text-right">फर्छ्यौट (-)</th>
-                  <th className="px-4 py-3 font-semibold text-right">हालको बाँकी</th>
+                  <th className="px-4 py-3 font-semibold text-right">बाँकी मौज्दात</th>
+                  <th className="px-4 py-3 font-semibold text-right">फर्छ्यौट दर (%)</th>
                   <th className="px-5 py-3 font-semibold text-right">कार्य</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-sm">
                 {jurisdictionSummaries.map((jur) => {
                   const isEditing = editingJurisdictionId === jur.id;
+                  const periodRow = periodRowById.get(jur.id);
+                  const openingCount = periodRow ? periodRow.opening : jur.initialPendingCount;
+                  const periodReceived = periodRow ? periodRow.received : jur.totalReceived;
+                  const periodSettled = periodRow ? periodRow.settled : jur.totalSettled;
+                  const closingCount = periodRow ? periodRow.closing : jur.currentPending;
+                  const ratePct = periodRow ? periodRow.settlementRatePct : 0;
+
                   return (
                     <tr key={jur.id} className="hover:bg-slate-50/70">
                       <td className="px-5 py-3 font-medium text-slate-900">
@@ -843,17 +1058,27 @@ export const ComplaintsView: React.FC<ComplaintsViewProps> = ({
                             className="w-24 px-2 py-1 text-xs text-right border border-slate-300 rounded-md tabular-nums"
                           />
                         ) : (
-                          toNepaliDigits(jur.initialPendingCount)
+                          <div>
+                            <span>{toNepaliDigits(openingCount)}</span>
+                            {openingCount !== jur.initialPendingCount && (
+                              <div className="text-[11px] text-slate-400">
+                                सुरु: {toNepaliDigits(jur.initialPendingCount)}
+                              </div>
+                            )}
+                          </div>
                         )}
                       </td>
                       <td className="px-4 py-3 text-right tabular-nums text-[#1e3a8a] font-medium">
-                        +{toNepaliDigits(jur.totalReceived)}
+                        +{toNepaliDigits(periodReceived)}
                       </td>
                       <td className="px-4 py-3 text-right tabular-nums text-emerald-700 font-medium">
-                        -{toNepaliDigits(jur.totalSettled)}
+                        -{toNepaliDigits(periodSettled)}
                       </td>
                       <td className="px-4 py-3 text-right tabular-nums font-bold text-[#dc2626]">
-                        {toNepaliDigits(jur.currentPending)}
+                        {toNepaliDigits(closingCount)}
+                      </td>
+                      <td className="px-4 py-3 text-right tabular-nums font-semibold text-emerald-700">
+                        {toNepaliDigits(ratePct)}%
                       </td>
                       <td className="px-5 py-3 text-right whitespace-nowrap">
                         {isEditing ? (
@@ -906,33 +1131,77 @@ export const ComplaintsView: React.FC<ComplaintsViewProps> = ({
         )}
       </section>
 
+      {/* Monthly Comparative Trend Line */}
+      {jurisdictions.length > 0 && monthlyTrendData.length > 0 && (
+        <section className="bg-white border border-slate-200 rounded-xl p-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
+            <div className="flex items-center gap-2">
+              <TrendingUp className="w-4 h-4 text-[#1e3a8a]" />
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900">
+                  मासिक उजुरी प्राप्ति, फर्छ्यौट र मौज्दात प्रवृत्ति (Trend Line)
+                </h3>
+                <p className="text-xs text-slate-500">
+                  महिनागत रूपमा प्राप्त (+), फर्छ्यौट (-) र बाँकी उजुरी मौज्दातको तुलनात्मक गतिविधि
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="h-72 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <ComposedChart
+                data={monthlyTrendData}
+                margin={{ top: 8, right: 16, left: -12, bottom: 0 }}
+              >
+                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                <XAxis dataKey="monthLabel" tick={{ fontSize: 11, fill: '#475569' }} />
+                <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#475569' }} />
+                <Tooltip
+                  formatter={(value: unknown, name: unknown) => {
+                    if (name === 'received') return [`${toNepaliDigits(Number(value))} उजुरी`, 'थप प्राप्त (+)'];
+                    if (name === 'settled') return [`${toNepaliDigits(Number(value))} उजुरी`, 'फर्छ्यौट (-)'];
+                    if (name === 'closing') return [`${toNepaliDigits(Number(value))} उजुरी`, 'बाँकी मौज्दात (Closing)'];
+                    return [String(value), String(name)];
+                  }}
+                  contentStyle={{
+                    borderRadius: '8px',
+                    border: '1px solid #e2e8f0',
+                    fontSize: '12px',
+                  }}
+                />
+                <Legend
+                  formatter={(val) =>
+                    val === 'received'
+                      ? 'थप प्राप्त (+)'
+                      : val === 'settled'
+                        ? 'फर्छ्यौट (-)'
+                        : 'बाँकी मौज्दात (Closing)'
+                  }
+                  wrapperStyle={{ fontSize: '12px' }}
+                />
+                <Bar dataKey="received" fill="#1e3a8a" radius={[4, 4, 0, 0]} maxBarSize={24} />
+                <Bar dataKey="settled" fill="#15803d" radius={[4, 4, 0, 0]} maxBarSize={24} />
+                <Line
+                  type="monotone"
+                  dataKey="closing"
+                  stroke="#dc2626"
+                  strokeWidth={2.5}
+                  dot={{ r: 3.5, fill: '#dc2626' }}
+                />
+              </ComposedChart>
+            </ResponsiveContainer>
+          </div>
+        </section>
+      )}
+
       {/* Section 3: Daily Complaint Register Table */}
       <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         <div className="p-4 sm:p-5 border-b border-slate-200 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex p-1 bg-slate-100 rounded-lg gap-1">
-              {(
-                [
-                  { id: 'today', label: 'आज' },
-                  { id: 'week', label: 'यो हप्ता' },
-                  { id: 'month', label: 'यो महिना' },
-                  { id: 'all', label: 'सबै' },
-                ] as const
-              ).map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setRangeFilter(tab.id)}
-                  className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
-                    rangeFilter === tab.id
-                      ? 'bg-white text-[#1e3a8a] shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
+            <span className="text-xs font-semibold text-slate-700 mr-1">
+              दैनिक उजुरी दर्ता विवरण ({periodBounds.label})
+            </span>
 
             <select
               aria-label="निकाय फिल्टर"

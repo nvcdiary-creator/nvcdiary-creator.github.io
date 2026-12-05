@@ -421,6 +421,144 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "AttendanceLog": {
+      "title": "AttendanceLog",
+      "description": "Daily Bikram Sambat day status (working, leave, kaaj, holiday) per employee for accurate workload capacity evaluation.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "supervisorId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "employeeName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "bsDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "bsYearMonth": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^[0-9]{4}-[0-9]{2}$"
+        },
+        "dayType": {
+          "type": "string",
+          "enum": ["working", "leave", "kaaj", "holiday"]
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "supervisorId",
+        "employeeName",
+        "bsDate",
+        "bsYearMonth",
+        "dayType",
+        "note",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StandardBranchTask": {
+      "title": "StandardBranchTask",
+      "description": "Admin or branch-head defined standard/mandatory daily responsibility templates per branch or organization-wide.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "department": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "taskTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "isMandatory": {
+          "type": "boolean"
+        },
+        "defaultMinutes": {
+          "type": "integer"
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdByName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "createdByRole": {
+          "type": "string",
+          "enum": ["admin", "supervisor"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "department",
+        "taskTitle",
+        "category",
+        "isMandatory",
+        "defaultMinutes",
+        "createdBy",
+        "createdByName",
+        "createdByRole",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -451,6 +589,14 @@
     "/complaint_daily_logs/{recordId}": {
       "schema": { "$ref": "#/entities/ComplaintDailyLog" },
       "description": "Daily BS-dated complaint receipt and settlement counts per assigned jurisdiction."
+    },
+    "/attendance_logs/{recordId}": {
+      "schema": { "$ref": "#/entities/AttendanceLog" },
+      "description": "Daily BS-dated leave, kaaj, public holiday, and working-day indicators per employee."
+    },
+    "/standard_tasks/{taskId}": {
+      "schema": { "$ref": "#/entities/StandardBranchTask" },
+      "description": "Central and branch-specific standard/mandatory task templates curated by admins and supervisors."
     }
   }
 }

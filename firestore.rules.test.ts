@@ -6,7 +6,15 @@
 export interface DirtyDozenCase {
   id: number;
   name: string;
-  collection: 'users' | 'task_templates' | 'work_logs' | 'supervisors_directory' | 'branch_supervisors' | 'admins';
+  collection:
+    | 'users'
+    | 'task_templates'
+    | 'work_logs'
+    | 'supervisors_directory'
+    | 'branch_supervisors'
+    | 'admins'
+    | 'attendance_logs'
+    | 'standard_tasks';
   operation: 'create' | 'update' | 'get' | 'list' | 'delete';
   expectedOutcome: 'PERMISSION_DENIED';
   guardRule: string;
@@ -166,5 +174,32 @@ export const DIRTY_DOZEN_CASES: DirtyDozenCase[] = [
     expectedOutcome: 'PERMISSION_DENIED',
     guardRule: 'allow list: if false',
     samplePayload: { query: 'all_admins' },
+  },
+  {
+    id: 18,
+    name: 'Employee Creating Standard Branch Task',
+    collection: 'standard_tasks',
+    operation: 'create',
+    expectedOutcome: 'PERMISSION_DENIED',
+    guardRule: 'isAdmin() || (isSupervisorUser() && incoming().createdByRole == "supervisor")',
+    samplePayload: { id: 'std_1', department: 'सबै शाखा', createdByRole: 'supervisor' },
+  },
+  {
+    id: 19,
+    name: 'Cross-Branch Standard Task Mutation by Supervisor',
+    collection: 'standard_tasks',
+    operation: 'create',
+    expectedOutcome: 'PERMISSION_DENIED',
+    guardRule: 'incoming().department == get(...users/uid).data.department',
+    samplePayload: { id: 'std_2', department: 'कानूनी राय तथा परामर्श शाखा', createdByRole: 'supervisor' },
+  },
+  {
+    id: 20,
+    name: 'Cross-Employee Attendance Modification',
+    collection: 'attendance_logs',
+    operation: 'create',
+    expectedOutcome: 'PERMISSION_DENIED',
+    guardRule: 'incoming().userId == request.auth.uid',
+    samplePayload: { id: 'att_empB_2083-08-15', userId: 'empB', dayType: 'leave' },
   },
 ];

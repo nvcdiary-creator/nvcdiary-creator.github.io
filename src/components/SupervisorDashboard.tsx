@@ -3,20 +3,36 @@ import {
   Bar,
   BarChart,
   CartesianGrid,
+  ComposedChart,
   Legend,
+  Line,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from 'recharts';
-import { Check, CheckCircle2, Copy, Scale, Users } from 'lucide-react';
+import {
+  AlertTriangle,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  Copy,
+  FileSpreadsheet,
+  Gauge,
+  Printer,
+  Scale,
+  TrendingUp,
+  Users,
+} from 'lucide-react';
 import {
   approveComplaintDailyLogsBatch,
   approveWorkLogsBatch,
 } from '../services/firestoreService';
 import {
+  AttendanceLog,
   ComplaintDailyLog,
   ComplaintJurisdiction,
+  StandardBranchTask,
   TASK_CATEGORIES,
   UserProfile,
   WorkLog,
@@ -24,32 +40,69 @@ import {
   getEffectiveTaskType,
 } from '../types';
 import {
+  computeComplaintMonthlyTrend,
+  computeJurisdictionPeriodBreakdown,
+  resolveTrendYearMonths,
+} from '../utils/complaintAnalytics';
+import {
+  exportDetailedWorkLogsCsv,
+  exportJurisdictionSummaryCsv,
+  exportWorkloadSummaryCsv,
+} from '../utils/exportCsv';
+import {
   BS_MAX_YEAR,
   BS_MIN_YEAR,
+  FISCAL_QUARTER_LABELS,
+  FISCAL_TRIMESTER_LABELS,
+  FiscalQuarter,
+  FiscalTrimester,
   NEPALI_MONTHS,
   formatBsDisplay,
   formatBsYearMonth,
   formatDurationNepali,
+  formatFiscalYearLabel,
+  getAvailableFiscalStartYears,
+  getBsFiscalYearForDate,
   getBsMonthRange,
   getBsWeekRange,
+  getFiscalQuarterRange,
+  getFiscalTrimesterRange,
+  getFiscalYearRange,
   getTodayBs,
   pad2,
   toNepaliDigits,
 } from '../utils/nepaliCalendar';
+import {
+  CapacitySummary,
+  classifyCapacityLevel,
+  computeWorkloadCapacity,
+} from '../utils/workloadCapacity';
 import { NepaliDatePicker } from './NepaliDatePicker';
+import { OfficialReportData, OfficialReportModal } from './OfficialReportModal';
+import { StandardTasksManager } from './StandardTasksManager';
 import { StatCardItem, StatGrid } from './StatGrid';
 
 interface SupervisorDashboardProps {
   supervisor: UserProfile;
   subordinates: UserProfile[];
   teamLogs: WorkLog[];
+  teamAttendanceLogs: AttendanceLog[];
   teamJurisdictions: ComplaintJurisdiction[];
   teamComplaintLogs: ComplaintDailyLog[];
+  standardTasks: StandardBranchTask[];
   loading: boolean;
-  mode: 'overview' | 'reviews';
+  mode: 'overview' | 'reviews' | 'templates';
 }
 
-type DateScope = 'today' | 'week' | 'month' | 'custom_month' | 'all';
+type DateScope =
+  | 'today'
+  | 'week'
+  | 'month'
+  | 'custom_month'
+  | 'fiscal_year'
+  | 'trimester'
+  | 'quarter'
+  | 'all';
 
 const STATUS_META: Record<WorkLogStatus, { text: string; colorClass: string }> = {
   draft: { text: 'मस्यौदा (Draft)', colorClass: 'text-amber-700' },
@@ -61,8 +114,10 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
   supervisor,
   subordinates,
   teamLogs,
+  teamAttendanceLogs,
   teamJurisdictions,
   teamComplaintLogs,
+  standardTasks,
   loading,
   mode,
 }) => {
@@ -71,6 +126,9 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
   const [anchorBsDate, setAnchorBsDate] = useState(todayBs);
   const [customYear, setCustomYear] = useState<number>(Number(todayBs.slice(0, 4)));
   const [customMonth, setCustomMonth] = useState<number>(Number(todayBs.slice(5, 7)));
+  const [fiscalYear, setFiscalYear] = useState<number>(() => getBsFiscalYearForDate(todayBs));
+  const [trimester, setTrimester] = useState<FiscalTrimester>('t1');
+  const [quarter, setQuarter] = useState<FiscalQuarter>('q1');
   const [selectedEmployeeId, setSelectedEmployeeId] = useState<string>('all');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | WorkLogStatus>(
@@ -83,12 +141,80 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
   const [batchApproving, setBatchApproving] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [copiedUid, setCopiedUid] = useState(false);
+  const [showReportModal, setShowReportModal] = useState(false);
+  const [showCsvMenu, setShowCsvMenu] = useState(false);
+
+  const availableFiscalYears = useMemo(() => getAvailableFiscalStartYears(), []);
+
+  const periodBounds = useMemo<{
+    startBs?: string;
+    endBs?: string;
+    yearMonths?: string[];
+    label: string;
+  }>(() => {
+    if (dateScope === 'today') {
+      return {
+        startBs: anchorBsDate,
+        endBs: anchorBsDate,
+        label: formatBsDisplay(anchorBsDate),
+      };
+    }
+    if (dateScope === 'week') {
+      const range = getBsWeekRange(anchorBsDate);
+      return {
+        startBs: range.start,
+        endBs: range.end,
+        label: `${formatBsDisplay(range.start)} देखि ${formatBsDisplay(range.end)}`,
+      };
+    }
+    if (dateScope === 'month') {
+      const range = getBsMonthRange(anchorBsDate);
+      return {
+        startBs: range.start,
+        endBs: range.end,
+        label: formatBsYearMonth(range.yearMonth),
+      };
+    }
+    if (dateScope === 'custom_month') {
+      const ym = `${customYear}-${pad2(customMonth)}`;
+      const range = getBsMonthRange(`${ym}-01`);
+      return {
+        startBs: range.start,
+        endBs: range.end,
+        label: formatBsYearMonth(ym),
+      };
+    }
+    if (dateScope === 'fiscal_year') {
+      const fy = getFiscalYearRange(fiscalYear);
+      return {
+        startBs: fy.start,
+        endBs: fy.end,
+        yearMonths: fy.yearMonths,
+        label: fy.label,
+      };
+    }
+    if (dateScope === 'trimester') {
+      const tr = getFiscalTrimesterRange(fiscalYear, trimester);
+      return {
+        startBs: tr.start,
+        endBs: tr.end,
+        yearMonths: tr.yearMonths,
+        label: tr.label,
+      };
+    }
+    if (dateScope === 'quarter') {
+      const qt = getFiscalQuarterRange(fiscalYear, quarter);
+      return {
+        startBs: qt.start,
+        endBs: qt.end,
+        yearMonths: qt.yearMonths,
+        label: qt.label,
+      };
+    }
+    return { label: 'सबै अवधि' };
+  }, [dateScope, anchorBsDate, customYear, customMonth, fiscalYear, trimester, quarter]);
 
   const filteredLogs = useMemo(() => {
-    const weekRange = getBsWeekRange(anchorBsDate);
-    const monthRange = getBsMonthRange(anchorBsDate);
-    const customYm = `${customYear}-${pad2(customMonth)}`;
-
     return teamLogs
       .filter((log) => {
         if (selectedEmployeeId !== 'all' && log.userId !== selectedEmployeeId) {
@@ -100,40 +226,18 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
         if (statusFilter !== 'all' && log.status !== statusFilter) {
           return false;
         }
-        if (dateScope === 'today' && log.bsDate !== anchorBsDate) {
+        if (periodBounds.startBs && log.bsDate < periodBounds.startBs) {
           return false;
         }
-        if (
-          dateScope === 'week' &&
-          (log.bsDate < weekRange.start || log.bsDate > weekRange.end)
-        ) {
-          return false;
-        }
-        if (dateScope === 'month' && log.bsYearMonth !== monthRange.yearMonth) {
-          return false;
-        }
-        if (dateScope === 'custom_month' && log.bsYearMonth !== customYm) {
+        if (periodBounds.endBs && log.bsDate > periodBounds.endBs) {
           return false;
         }
         return true;
       })
       .sort((a, b) => b.bsDate.localeCompare(a.bsDate));
-  }, [
-    teamLogs,
-    selectedEmployeeId,
-    selectedCategory,
-    statusFilter,
-    dateScope,
-    anchorBsDate,
-    customYear,
-    customMonth,
-  ]);
+  }, [teamLogs, selectedEmployeeId, selectedCategory, statusFilter, periodBounds]);
 
   const filteredComplaintLogs = useMemo(() => {
-    const weekRange = getBsWeekRange(anchorBsDate);
-    const monthRange = getBsMonthRange(anchorBsDate);
-    const customYm = `${customYear}-${pad2(customMonth)}`;
-
     return teamComplaintLogs
       .filter((rec) => {
         if (selectedEmployeeId !== 'all' && rec.userId !== selectedEmployeeId) {
@@ -142,33 +246,16 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
         if (statusFilter !== 'all' && rec.status !== statusFilter) {
           return false;
         }
-        if (dateScope === 'today' && rec.bsDate !== anchorBsDate) {
+        if (periodBounds.startBs && rec.bsDate < periodBounds.startBs) {
           return false;
         }
-        if (
-          dateScope === 'week' &&
-          (rec.bsDate < weekRange.start || rec.bsDate > weekRange.end)
-        ) {
-          return false;
-        }
-        if (dateScope === 'month' && rec.bsYearMonth !== monthRange.yearMonth) {
-          return false;
-        }
-        if (dateScope === 'custom_month' && rec.bsYearMonth !== customYm) {
+        if (periodBounds.endBs && rec.bsDate > periodBounds.endBs) {
           return false;
         }
         return true;
       })
       .sort((a, b) => b.bsDate.localeCompare(a.bsDate));
-  }, [
-    teamComplaintLogs,
-    selectedEmployeeId,
-    statusFilter,
-    dateScope,
-    anchorBsDate,
-    customYear,
-    customMonth,
-  ]);
+  }, [teamComplaintLogs, selectedEmployeeId, statusFilter, periodBounds]);
 
   const pendingWorkApprovals = useMemo(
     () => filteredLogs.filter((l) => l.status === 'submitted'),
@@ -262,6 +349,7 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
       periodSettled,
       periodComplaintMins,
       scopedJurisdictions,
+      allLogsForEmp,
     };
   }, [
     teamJurisdictions,
@@ -269,6 +357,39 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
     filteredComplaintLogs,
     filteredLogs,
     selectedEmployeeId,
+  ]);
+
+  const jurisdictionPeriodRows = useMemo(
+    () =>
+      computeJurisdictionPeriodBreakdown(
+        complaintSummary.scopedJurisdictions,
+        complaintSummary.allLogsForEmp,
+        periodBounds.startBs,
+        periodBounds.endBs
+      ),
+    [
+      complaintSummary.scopedJurisdictions,
+      complaintSummary.allLogsForEmp,
+      periodBounds.startBs,
+      periodBounds.endBs,
+    ]
+  );
+
+  const monthlyComplaintTrend = useMemo(() => {
+    const months = resolveTrendYearMonths(
+      periodBounds.startBs,
+      periodBounds.endBs,
+      periodBounds.yearMonths
+    );
+    return computeComplaintMonthlyTrend(
+      complaintSummary.scopedJurisdictions,
+      complaintSummary.allLogsForEmp,
+      months
+    );
+  }, [
+    complaintSummary.scopedJurisdictions,
+    complaintSummary.allLogsForEmp,
+    periodBounds,
   ]);
 
   const complaintStatItems: StatCardItem[] = useMemo(
@@ -405,10 +526,229 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
     }
   };
 
+  const subordinateCapacities = useMemo<
+    Array<{ employee: UserProfile; capacity: CapacitySummary }>
+  >(() => {
+    const scopedSubs =
+      selectedEmployeeId === 'all'
+        ? subordinates
+        : subordinates.filter((emp) => emp.uid === selectedEmployeeId);
+
+    const matchesScope = (bsDate: string) => {
+      if (periodBounds.startBs && bsDate < periodBounds.startBs) return false;
+      if (periodBounds.endBs && bsDate > periodBounds.endBs) return false;
+      return true;
+    };
+
+    return scopedSubs.map((employee) => {
+      const empLogs = teamLogs.filter(
+        (l) => l.userId === employee.uid && matchesScope(l.bsDate)
+      );
+      const empAttendance = teamAttendanceLogs.filter(
+        (a) => a.userId === employee.uid && matchesScope(a.bsDate)
+      );
+      return {
+        employee,
+        capacity: computeWorkloadCapacity({
+          logs: empLogs,
+          attendanceLogs: empAttendance,
+          startBs: periodBounds.startBs,
+          endBs: periodBounds.endBs,
+          clampEndToToday: true,
+        }),
+      };
+    });
+  }, [
+    subordinates,
+    selectedEmployeeId,
+    teamLogs,
+    teamAttendanceLogs,
+    periodBounds,
+  ]);
+
+  const overloadedCount = useMemo(
+    () => subordinateCapacities.filter((item) => item.capacity.level === 'overloaded').length,
+    [subordinateCapacities]
+  );
+
   const years = useMemo(
     () => Array.from({ length: BS_MAX_YEAR - BS_MIN_YEAR + 1 }, (_, i) => BS_MIN_YEAR + i),
     []
   );
+
+  const teamCapacityAggregate = useMemo<CapacitySummary>(() => {
+    if (subordinateCapacities.length === 0) {
+      return computeWorkloadCapacity({
+        logs: filteredLogs,
+        attendanceLogs: [],
+        startBs: periodBounds.startBs,
+        endBs: periodBounds.endBs,
+        clampEndToToday: true,
+      });
+    }
+    const actualMinutes = subordinateCapacities.reduce(
+      (s, i) => s + i.capacity.actualMinutes,
+      0
+    );
+    const expectedMinutes = subordinateCapacities.reduce(
+      (s, i) => s + i.capacity.expectedMinutes,
+      0
+    );
+    const workingDaysCount = subordinateCapacities.reduce(
+      (s, i) => s + i.capacity.workingDaysCount,
+      0
+    );
+    const leaveDays = subordinateCapacities.reduce((s, i) => s + i.capacity.leaveDays, 0);
+    const kaajDays = subordinateCapacities.reduce((s, i) => s + i.capacity.kaajDays, 0);
+    const holidayDays = subordinateCapacities.reduce((s, i) => s + i.capacity.holidayDays, 0);
+    const utilizationPct =
+      expectedMinutes > 0
+        ? Math.round((actualMinutes / expectedMinutes) * 100)
+        : actualMinutes > 0
+          ? 100
+          : 0;
+    return {
+      actualMinutes,
+      expectedMinutes,
+      workingDaysCount,
+      leaveDays,
+      kaajDays,
+      holidayDays,
+      utilizationPct,
+      ...classifyCapacityLevel(utilizationPct, expectedMinutes, actualMinutes),
+    };
+  }, [subordinateCapacities, filteredLogs, periodBounds.startBs, periodBounds.endBs]);
+
+  const officialReportData = useMemo<OfficialReportData>(() => {
+    const selectedEmp =
+      selectedEmployeeId === 'all'
+        ? null
+        : subordinates.find((e) => e.uid === selectedEmployeeId) ?? null;
+
+    const workloadSummaryRows =
+      selectedEmp === null
+        ? subordinateCapacities.map(({ employee, capacity }) => {
+            const empLogs = filteredLogs.filter((l) => l.userId === employee.uid);
+            const empJurisdictions = teamJurisdictions.filter(
+              (j) => j.userId === employee.uid
+            );
+            const empAllCmp = teamComplaintLogs.filter((c) => c.userId === employee.uid);
+            const pending =
+              empJurisdictions.reduce((s, j) => s + j.initialPendingCount, 0) +
+              empAllCmp.reduce((s, c) => s + c.receivedCount, 0) -
+              empAllCmp.reduce((s, c) => s + c.settledCount, 0);
+
+            return {
+              name: employee.name,
+              designation: employee.designation,
+              department: employee.department,
+              taskCount: empLogs.length,
+              totalMinutes: capacity.actualMinutes,
+              utilizationPct: capacity.utilizationPct,
+              capacityLabel: capacity.label,
+              complaintsPending: pending,
+            };
+          })
+        : undefined;
+
+    return {
+      reportTitle: selectedEmp
+        ? 'कर्मचारी कार्यबोझ तथा उजुरी प्रगति प्रतिवेदन'
+        : 'शाखा / टोली कार्यबोझ तथा उजुरी फर्छ्यौट प्रतिवेदन',
+      periodLabel: periodBounds.label,
+      subjectName: selectedEmp
+        ? selectedEmp.name
+        : `${supervisor.department} (${toNepaliDigits(subordinates.length)} कर्मचारी)`,
+      subjectDesignation: selectedEmp
+        ? selectedEmp.designation
+        : `${supervisor.designation} (शाखा प्रमुख)`,
+      subjectDepartment: supervisor.department,
+      submittedByName: selectedEmp ? selectedEmp.name : supervisor.name,
+      submittedByDesignation: selectedEmp ? selectedEmp.designation : supervisor.designation,
+      certifiedByName: selectedEmp ? supervisor.name : 'प्रमुख / सम्बन्धित महाशाखा प्रमुख',
+      certifiedByDesignation: selectedEmp
+        ? supervisor.designation
+        : 'राष्ट्रिय सतर्कता केन्द्र',
+      logs: filteredLogs,
+      capacity: teamCapacityAggregate,
+      jurisdictionRows: jurisdictionPeriodRows,
+      workloadSummaryRows,
+    };
+  }, [
+    selectedEmployeeId,
+    subordinates,
+    subordinateCapacities,
+    filteredLogs,
+    teamJurisdictions,
+    teamComplaintLogs,
+    periodBounds.label,
+    supervisor,
+    teamCapacityAggregate,
+    jurisdictionPeriodRows,
+  ]);
+
+  const handleExportTeamWorkloadCsv = () => {
+    const rows = subordinateCapacities.map(({ employee, capacity }) => {
+      const empLogs = filteredLogs.filter((l) => l.userId === employee.uid);
+      const empPeriodCmp = filteredComplaintLogs.filter((c) => c.userId === employee.uid);
+      const empAllCmp = teamComplaintLogs.filter((c) => c.userId === employee.uid);
+      const empJurs = teamJurisdictions.filter((j) => j.userId === employee.uid);
+
+      const pending =
+        empJurs.reduce((s, j) => s + j.initialPendingCount, 0) +
+        empAllCmp.reduce((s, c) => s + c.receivedCount, 0) -
+        empAllCmp.reduce((s, c) => s + c.settledCount, 0);
+
+      return {
+        name: employee.name,
+        designation: employee.designation,
+        department: employee.department,
+        roleLabel: 'कर्मचारी',
+        taskCount: empLogs.length,
+        actualMinutes: capacity.actualMinutes,
+        capacity,
+        complaintsReceived: empPeriodCmp.reduce((s, c) => s + c.receivedCount, 0),
+        complaintsSettled: empPeriodCmp.reduce((s, c) => s + c.settledCount, 0),
+        complaintsPending: pending,
+        pendingApprovalCount:
+          empLogs.filter((l) => l.status === 'submitted').length +
+          empPeriodCmp.filter((c) => c.status === 'submitted').length,
+      };
+    });
+    exportWorkloadSummaryCsv(
+      `nvc_branch_workload_${todayBs}`,
+      periodBounds.label,
+      rows
+    );
+    setShowCsvMenu(false);
+  };
+
+  const handleExportJurisdictionCsv = () => {
+    exportJurisdictionSummaryCsv(
+      `nvc_branch_complaints_${todayBs}`,
+      periodBounds.label,
+      jurisdictionPeriodRows
+    );
+    setShowCsvMenu(false);
+  };
+
+  const handleExportDetailedLogsCsv = () => {
+    exportDetailedWorkLogsCsv(`nvc_branch_worklogs_${todayBs}`, filteredLogs);
+    setShowCsvMenu(false);
+  };
+
+  if (mode === 'templates') {
+    return (
+      <StandardTasksManager
+        actorUid={supervisor.uid}
+        actorName={supervisor.name}
+        actorRole="supervisor"
+        fixedDepartment={supervisor.department}
+        standardTasks={standardTasks}
+        loading={loading}
+      />
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -425,17 +765,66 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
           </p>
         </div>
 
-        {totalPendingCount > 0 && (
+        <div className="flex flex-wrap items-center gap-2.5">
           <button
             type="button"
-            disabled={batchApproving}
-            onClick={handleApproveAll}
-            className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            onClick={() => setShowReportModal(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-semibold text-[#1e3a8a] bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <CheckCircle2 className="w-4 h-4" />
-            सबै पेश गरिएका स्वीकृत गर्नुहोस् ({toNepaliDigits(totalPendingCount)})
+            <Printer className="w-4 h-4" />
+            प्रिन्ट / PDF प्रतिवेदन
           </button>
-        )}
+
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setShowCsvMenu((prev) => !prev)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <FileSpreadsheet className="w-4 h-4" />
+              Excel (CSV) डाउनलोड
+              <ChevronDown className="w-3.5 h-3.5" />
+            </button>
+
+            {showCsvMenu && (
+              <div className="absolute right-0 mt-1.5 w-60 bg-white border border-slate-200 rounded-xl shadow-lg py-1.5 z-30">
+                <button
+                  type="button"
+                  onClick={handleExportTeamWorkloadCsv}
+                  className="w-full text-left px-3.5 py-2 text-xs text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  कर्मचारी कार्यबोझ र क्षमता (CSV)
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExportJurisdictionCsv}
+                  className="w-full text-left px-3.5 py-2 text-xs text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  निकाय अनुसार उजुरी प्रगति (CSV)
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExportDetailedLogsCsv}
+                  className="w-full text-left px-3.5 py-2 text-xs text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  विस्तृत कार्य अभिलेख तालिका (CSV)
+                </button>
+              </div>
+            )}
+          </div>
+
+          {totalPendingCount > 0 && (
+            <button
+              type="button"
+              disabled={batchApproving}
+              onClick={handleApproveAll}
+              className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <CheckCircle2 className="w-4 h-4" />
+              सबै पेश गरिएका स्वीकृत गर्नुहोस् ({toNepaliDigits(totalPendingCount)})
+            </button>
+          )}
+        </div>
       </div>
 
       {subordinates.length === 0 && !loading && (
@@ -483,7 +872,10 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
                 { id: 'today', label: 'आज' },
                 { id: 'week', label: 'यो हप्ता' },
                 { id: 'month', label: 'यो महिना' },
-                { id: 'custom_month', label: 'नेपाली महिना छान्नुहोस्' },
+                { id: 'custom_month', label: 'नेपाली महिना' },
+                { id: 'fiscal_year', label: 'आर्थिक वर्ष' },
+                { id: 'trimester', label: 'चौमासिक' },
+                { id: 'quarter', label: 'त्रैमासिक' },
                 { id: 'all', label: 'सबै अवधि' },
               ] as const
             ).map((scope) => (
@@ -491,7 +883,7 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
                 key={scope.id}
                 type="button"
                 onClick={() => setDateScope(scope.id)}
-                className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   dateScope === scope.id
                     ? 'bg-white text-[#1e3a8a] shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
@@ -536,6 +928,53 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
                   ))}
                 </select>
               </div>
+            )}
+
+            {(dateScope === 'fiscal_year' ||
+              dateScope === 'trimester' ||
+              dateScope === 'quarter') && (
+              <select
+                aria-label="आर्थिक वर्ष छान्नुहोस्"
+                value={fiscalYear}
+                onChange={(e) => setFiscalYear(Number(e.target.value))}
+                className="px-3 py-2 text-xs font-semibold border border-slate-300 rounded-lg bg-white text-slate-800"
+              >
+                {availableFiscalYears.map((fy) => (
+                  <option key={fy} value={fy}>
+                    {formatFiscalYearLabel(fy)}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            {dateScope === 'trimester' && (
+              <select
+                aria-label="चौमासिक छान्नुहोस्"
+                value={trimester}
+                onChange={(e) => setTrimester(e.target.value as FiscalTrimester)}
+                className="px-3 py-2 text-xs font-semibold border border-slate-300 rounded-lg bg-white text-slate-800"
+              >
+                {(Object.keys(FISCAL_TRIMESTER_LABELS) as FiscalTrimester[]).map((t) => (
+                  <option key={t} value={t}>
+                    {FISCAL_TRIMESTER_LABELS[t]}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            {dateScope === 'quarter' && (
+              <select
+                aria-label="त्रैमासिक छान्नुहोस्"
+                value={quarter}
+                onChange={(e) => setQuarter(e.target.value as FiscalQuarter)}
+                className="px-3 py-2 text-xs font-semibold border border-slate-300 rounded-lg bg-white text-slate-800"
+              >
+                {(Object.keys(FISCAL_QUARTER_LABELS) as FiscalQuarter[]).map((qKey) => (
+                  <option key={qKey} value={qKey}>
+                    {FISCAL_QUARTER_LABELS[qKey]}
+                  </option>
+                ))}
+              </select>
             )}
           </div>
         </div>
@@ -610,61 +1049,120 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
 
           <StatGrid items={complaintStatItems} />
 
-          {complaintSummary.scopedJurisdictions.length > 0 && (
+          {jurisdictionPeriodRows.length > 0 && (
             <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-              <div className="px-5 py-3.5 border-b border-slate-200">
+              <div className="px-5 py-3.5 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-1">
                 <h4 className="text-sm font-semibold text-slate-900">
-                  कर्मचारी र मन्त्रालय / निकाय / प्रदेश अनुसार उजुरी मौज्दात
+                  कर्मचारी र मन्त्रालय / निकाय / प्रदेश अनुसार उजुरी मौज्दात ({periodBounds.label})
                 </h4>
               </div>
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[700px] text-left text-xs">
+                <table className="w-full min-w-[820px] text-left text-xs">
                   <thead className="bg-slate-50 text-slate-500">
                     <tr>
                       <th className="px-5 py-2.5 font-semibold">कर्मचारी</th>
                       <th className="px-4 py-2.5 font-semibold">मन्त्रालय / निकाय / प्रदेश</th>
-                      <th className="px-4 py-2.5 font-semibold text-right">सुरु मौज्दात</th>
-                      <th className="px-4 py-2.5 font-semibold text-right">कुल प्राप्त (+)</th>
-                      <th className="px-4 py-2.5 font-semibold text-right">कुल फर्छ्यौट (-)</th>
-                      <th className="px-5 py-2.5 font-semibold text-right">हालको बाँकी</th>
+                      <th className="px-4 py-2.5 font-semibold text-right">अघिल्लो मौज्दात</th>
+                      <th className="px-4 py-2.5 font-semibold text-right">थप प्राप्त (+)</th>
+                      <th className="px-4 py-2.5 font-semibold text-right">फर्छ्यौट (-)</th>
+                      <th className="px-4 py-2.5 font-semibold text-right">बाँकी मौज्दात</th>
+                      <th className="px-5 py-2.5 font-semibold text-right">फर्छ्यौट दर (%)</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-sm">
-                    {complaintSummary.scopedJurisdictions.map((jur) => {
-                      const allForJ = teamComplaintLogs.filter(
-                        (c) => c.jurisdictionId === jur.id
-                      );
-                      const rec = allForJ.reduce((s, c) => s + c.receivedCount, 0);
-                      const set = allForJ.reduce((s, c) => s + c.settledCount, 0);
-                      const pend = jur.initialPendingCount + rec - set;
-                      return (
-                        <tr key={jur.id} className="hover:bg-slate-50/70">
-                          <td className="px-5 py-2.5 font-medium text-slate-900">
-                            {jur.employeeName}
-                          </td>
-                          <td className="px-4 py-2.5">
-                            <span className="text-slate-900">{jur.jurisdictionName}</span>
-                            <span className="ml-1.5 text-xs text-slate-500">
-                              · {jur.jurisdictionType}
-                            </span>
-                          </td>
-                          <td className="px-4 py-2.5 text-right tabular-nums text-slate-600">
-                            {toNepaliDigits(jur.initialPendingCount)}
-                          </td>
-                          <td className="px-4 py-2.5 text-right tabular-nums text-[#1e3a8a]">
-                            +{toNepaliDigits(rec)}
-                          </td>
-                          <td className="px-4 py-2.5 text-right tabular-nums text-emerald-700">
-                            -{toNepaliDigits(set)}
-                          </td>
-                          <td className="px-5 py-2.5 text-right tabular-nums font-bold text-[#dc2626]">
-                            {toNepaliDigits(pend)}
-                          </td>
-                        </tr>
-                      );
-                    })}
+                    {jurisdictionPeriodRows.map((row) => (
+                      <tr key={row.jurisdiction.id} className="hover:bg-slate-50/70">
+                        <td className="px-5 py-2.5 font-medium text-slate-900">
+                          {row.jurisdiction.employeeName}
+                        </td>
+                        <td className="px-4 py-2.5">
+                          <span className="text-slate-900">
+                            {row.jurisdiction.jurisdictionName}
+                          </span>
+                          <span className="ml-1.5 text-xs text-slate-500">
+                            · {row.jurisdiction.jurisdictionType}
+                          </span>
+                        </td>
+                        <td className="px-4 py-2.5 text-right tabular-nums text-slate-600">
+                          {toNepaliDigits(row.opening)}
+                        </td>
+                        <td className="px-4 py-2.5 text-right tabular-nums text-[#1e3a8a]">
+                          +{toNepaliDigits(row.received)}
+                        </td>
+                        <td className="px-4 py-2.5 text-right tabular-nums text-emerald-700">
+                          -{toNepaliDigits(row.settled)}
+                        </td>
+                        <td className="px-4 py-2.5 text-right tabular-nums font-bold text-[#dc2626]">
+                          {toNepaliDigits(row.closing)}
+                        </td>
+                        <td className="px-5 py-2.5 text-right tabular-nums font-semibold text-emerald-700">
+                          {toNepaliDigits(row.settlementRatePct)}%
+                        </td>
+                      </tr>
+                    ))}
                   </tbody>
                 </table>
+              </div>
+            </div>
+          )}
+
+          {/* Monthly Comparative Trend Line */}
+          {complaintSummary.scopedJurisdictions.length > 0 && monthlyComplaintTrend.length > 0 && (
+            <div className="bg-white border border-slate-200 rounded-xl p-5">
+              <div className="flex items-center gap-2 mb-4">
+                <TrendingUp className="w-4 h-4 text-[#1e3a8a]" />
+                <div>
+                  <h4 className="text-sm font-semibold text-slate-900">
+                    टोली मासिक उजुरी प्राप्ति, फर्छ्यौट र मौज्दात प्रवृत्ति (Trend Line)
+                  </h4>
+                  <p className="text-xs text-slate-500">
+                    महिनागत रूपमा प्राप्त (+), फर्छ्यौट (-) र बाँकी उजुरी मौज्दातको तुलनात्मक गतिविधि
+                  </p>
+                </div>
+              </div>
+              <div className="h-72 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <ComposedChart
+                    data={monthlyComplaintTrend}
+                    margin={{ top: 8, right: 16, left: -12, bottom: 0 }}
+                  >
+                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                    <XAxis dataKey="monthLabel" tick={{ fontSize: 11, fill: '#475569' }} />
+                    <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#475569' }} />
+                    <Tooltip
+                      formatter={(value: unknown, name: unknown) => {
+                        if (name === 'received') return [`${toNepaliDigits(Number(value))} उजुरी`, 'थप प्राप्त (+)'];
+                        if (name === 'settled') return [`${toNepaliDigits(Number(value))} उजुरी`, 'फर्छ्यौट (-)'];
+                        if (name === 'closing') return [`${toNepaliDigits(Number(value))} उजुरी`, 'बाँकी मौज्दात (Closing)'];
+                        return [String(value), String(name)];
+                      }}
+                      contentStyle={{
+                        borderRadius: '8px',
+                        border: '1px solid #e2e8f0',
+                        fontSize: '12px',
+                      }}
+                    />
+                    <Legend
+                      formatter={(val) =>
+                        val === 'received'
+                          ? 'थप प्राप्त (+)'
+                          : val === 'settled'
+                            ? 'फर्छ्यौट (-)'
+                            : 'बाँकी मौज्दात (Closing)'
+                      }
+                      wrapperStyle={{ fontSize: '12px' }}
+                    />
+                    <Bar dataKey="received" fill="#1e3a8a" radius={[4, 4, 0, 0]} maxBarSize={24} />
+                    <Bar dataKey="settled" fill="#15803d" radius={[4, 4, 0, 0]} maxBarSize={24} />
+                    <Line
+                      type="monotone"
+                      dataKey="closing"
+                      stroke="#dc2626"
+                      strokeWidth={2.5}
+                      dot={{ r: 3.5, fill: '#dc2626' }}
+                    />
+                  </ComposedChart>
+                </ResponsiveContainer>
               </div>
             </div>
           )}
@@ -677,9 +1175,7 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
                   कर्मचारी अनुसार कार्यबोझ तुलना (सूचीकृत · उजुरी छानविन · अन्य कार्य)
                 </h3>
                 <p className="text-xs text-slate-500">
-                  {dateScope === 'custom_month'
-                    ? formatBsYearMonth(`${customYear}-${pad2(customMonth)}`)
-                    : `छनोट गरिएको अवधि अनुसार कुल कार्य घण्टा`}
+                  अवधि: {periodBounds.label}
                 </p>
               </div>
             </div>
@@ -751,6 +1247,106 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
                     />
                   </BarChart>
                 </ResponsiveContainer>
+              </div>
+            )}
+          </div>
+
+          {/* Subordinate Workload Capacity & Leave/Kaaj Panel */}
+          <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Gauge className="w-4 h-4 text-[#1e3a8a]" />
+                <div>
+                  <h3 className="text-sm font-semibold text-slate-900">
+                    कर्मचारी कार्यबोझ क्षमता र बिदा / काज विश्लेषण
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    सरकारी कार्यालय समय (जाडो ६ घण्टा · गर्मी ७ घण्टा · शुक्रबार ५ घण्टा) सँग वास्तविक कार्यसमय तुलना (बिदा र सार्वजनिक बिदा कटाएर)
+                  </p>
+                </div>
+              </div>
+              {overloadedCount > 0 && (
+                <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-50 border border-red-200 text-xs font-semibold text-[#dc2626] shrink-0">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                  <span>{toNepaliDigits(overloadedCount)} जना अत्यधिक कार्यबोझमा</span>
+                </div>
+              )}
+            </div>
+
+            {loading ? (
+              <div className="p-5 space-y-2.5">
+                {[1, 2, 3].map((n) => (
+                  <div key={n} className="h-10 bg-slate-100 rounded animate-pulse" />
+                ))}
+              </div>
+            ) : subordinateCapacities.length === 0 ? (
+              <div className="p-8 text-center text-sm text-slate-500">
+                क्षमता विश्लेषण देखाउन मातहत कर्मचारी आवश्यक छ।
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[760px] text-left text-xs">
+                  <thead className="bg-slate-50 text-slate-500">
+                    <tr>
+                      <th className="px-5 py-2.5 font-semibold">कर्मचारी</th>
+                      <th className="px-4 py-2.5 font-semibold text-right">वास्तविक / मानक समय</th>
+                      <th className="px-4 py-2.5 font-semibold">कार्यबोझ क्षमता (%)</th>
+                      <th className="px-4 py-2.5 font-semibold">क्षमता स्तर</th>
+                      <th className="px-5 py-2.5 font-semibold text-right">कार्यदिन · बिदा / काज</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-sm">
+                    {subordinateCapacities.map(({ employee, capacity }) => (
+                      <tr key={employee.uid} className="hover:bg-slate-50/70">
+                        <td className="px-5 py-3">
+                          <div className="font-semibold text-slate-900">{employee.name}</div>
+                          <div className="text-xs text-slate-500">{employee.designation}</div>
+                        </td>
+                        <td className="px-4 py-3 text-right tabular-nums">
+                          <div className="font-semibold text-slate-900">
+                            {formatDurationNepali(capacity.actualMinutes)}
+                          </div>
+                          <div className="text-xs text-slate-500">
+                            मानक: {formatDurationNepali(capacity.expectedMinutes)}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3 w-48">
+                          <div className="flex items-center gap-2.5">
+                            <div className="flex-1 h-2 bg-slate-100 rounded-full overflow-hidden">
+                              <div
+                                className={`h-full rounded-full ${capacity.barClass}`}
+                                style={{ width: `${Math.min(100, capacity.utilizationPct)}%` }}
+                              />
+                            </div>
+                            <span className="text-xs font-bold tabular-nums text-slate-900 w-11 text-right">
+                              {toNepaliDigits(capacity.utilizationPct)}%
+                            </span>
+                          </div>
+                        </td>
+                        <td className="px-4 py-3">
+                          <span
+                            className={`inline-flex items-center px-2.5 py-1 rounded-md border text-[11px] font-semibold ${capacity.badgeClass}`}
+                          >
+                            {capacity.label}
+                          </span>
+                        </td>
+                        <td className="px-5 py-3 text-right text-xs text-slate-600 tabular-nums">
+                          <div>कार्यदिन: {toNepaliDigits(capacity.workingDaysCount)}</div>
+                          {(capacity.leaveDays > 0 ||
+                            capacity.kaajDays > 0 ||
+                            capacity.holidayDays > 0) && (
+                            <div className="text-[11px] text-slate-500 mt-0.5">
+                              {capacity.leaveDays > 0 && `बिदा: ${toNepaliDigits(capacity.leaveDays)} `}
+                              {capacity.kaajDays > 0 && `काज: ${toNepaliDigits(capacity.kaajDays)} `}
+                              {capacity.holidayDays > 0 &&
+                                `सा.बिदा: ${toNepaliDigits(capacity.holidayDays)}`}
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
             )}
           </div>
@@ -1001,6 +1597,13 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
           </div>
         )}
       </div>
+
+      {showReportModal && (
+        <OfficialReportModal
+          report={officialReportData}
+          onClose={() => setShowReportModal(false)}
+        />
+      )}
     </div>
   );
 };

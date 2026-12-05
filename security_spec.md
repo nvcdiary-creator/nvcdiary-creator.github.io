@@ -12,6 +12,8 @@
 9. **Supervisor Directory Isolation**: `users` contains personal profile assignments and is never blanket-readable; `supervisors_directory` exposes only non-PII work directory metadata (`uid, name, designation, department`).
 10. **Admin Workload Access**: Verified admins (the configured admin email or a provisioned `/admins/{uid}` membership) may read all user profiles, work logs, complaint jurisdictions, and complaint daily logs for the organization-wide workload dashboard. Other users may only check their own admin-membership document; membership changes are provisioned out-of-band.
 11. **Complaint Jurisdiction & Daily Log Relational Integrity**: Every `complaint_daily_logs` creation must verify that the referenced `jurisdictionId` exists in `/complaint_jurisdictions/{jurisdictionId}` and belongs to `request.auth.uid`, with `receivedCount >= 0`, `settledCount >= 0`, and `receivedCount + settledCount >= 1`.
+12. **Attendance / Day-Status Isolation**: An employee may only create, update, or delete their own `attendance_logs` (`userId == request.auth.uid`, `supervisorId` synced to their profile). Supervisors may read/list only their subordinates' records; admins may read all.
+13. **Standard Branch Tasks Governance**: Admins can manage `standard_tasks` for any branch or `'सबै शाखा'`. Supervisors can only create, update, or delete `standard_tasks` scoped to their own assigned branch with `createdByRole == 'supervisor'`. Employees may only read tasks scoped to their branch or `'सबै शाखा'`.
 
 ## 2. Adversarial Payloads (Must Return PERMISSION_DENIED)
 1. **Unauthenticated Write**: Create `/work_logs/log1` or `/complaint_daily_logs/c1` with `request.auth == null`.
@@ -30,3 +32,6 @@
 14. **Unmapped Branch Signup**: Create an employee profile with a `supervisorId` that does not match the admin-managed mapping for the selected branch.
 15. **Unauthorized Branch Mapping**: A non-admin creates or changes `/branch_supervisors/{department}`.
 16. **Orphaned Complaint Daily Log**: Authenticated as `empA`, create `/complaint_daily_logs/c6` referencing a nonexistent `jurisdictionId` or one owned by `empB`.
+17. **Employee Creating Standard Branch Task**: Authenticated as `empA`, create `/standard_tasks/std1` with `createdByRole: "supervisor"`.
+18. **Cross-Branch Standard Task Tampering**: Authenticated as `supA` (Branch A), create or delete a `/standard_tasks` document for Branch B or `'सबै शाखा'`.
+19. **Cross-Employee Attendance Modification**: Authenticated as `empA`, create or update `/attendance_logs/att1` with `userId: "empB"`.

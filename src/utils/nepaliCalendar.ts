@@ -298,3 +298,141 @@ export function formatDurationNepali(totalMinutes: number): string {
   if (m === 0) return `${toNepaliDigits(h)} घण्टा`;
   return `${toNepaliDigits(h)} घण्टा ${toNepaliDigits(m)} मिनेट`;
 }
+
+// --- Nepal Government Fiscal Year (साउन १ – असार मसान्त), Trimester & Quarter Helpers ---
+
+export type FiscalTrimester = 't1' | 't2' | 't3';
+export type FiscalQuarter = 'q1' | 'q2' | 'q3' | 'q4';
+
+export const FISCAL_TRIMESTER_LABELS: Record<FiscalTrimester, string> = {
+  t1: 'प्रथम चौमासिक (साउन–कार्तिक)',
+  t2: 'दोस्रो चौमासिक (मंसिर–फाल्गुन)',
+  t3: 'तेस्रो चौमासिक (चैत–असार)',
+};
+
+export const FISCAL_QUARTER_LABELS: Record<FiscalQuarter, string> = {
+  q1: 'प्रथम त्रैमासिक (साउन–असोज)',
+  q2: 'दोस्रो त्रैमासिक (कार्तिक–पुष)',
+  q3: 'तेस्रो त्रैमासिक (माघ–चैत)',
+  q4: 'चौथो त्रैमासिक (बैशाख–असार)',
+};
+
+/**
+ * Given a BS date (YYYY-MM-DD), returns the starting BS year of Nepal's Fiscal Year (साउन–असार).
+ * E.g. 2083-04-01 -> 2083 (FY 2083/84), 2084-02-15 -> 2083 (FY 2083/84).
+ */
+export function getBsFiscalYearForDate(bsDate: string): number {
+  const parsed = parseBsDate(bsDate);
+  if (!parsed) {
+    return BS_MIN_YEAR;
+  }
+  const startYear = parsed.month >= 4 ? parsed.year : parsed.year - 1;
+  return Math.max(BS_MIN_YEAR, Math.min(BS_MAX_YEAR - 1, startYear));
+}
+
+export function getAvailableFiscalStartYears(): number[] {
+  const years: number[] = [];
+  for (let y = BS_MIN_YEAR; y < BS_MAX_YEAR; y++) {
+    years.push(y);
+  }
+  return years;
+}
+
+export function formatFiscalYearLabel(fyStartYear: number): string {
+  const nextTwoDigits = pad2((fyStartYear + 1) % 100);
+  return `आ.व. ${toNepaliDigits(fyStartYear)}/${toNepaliDigits(nextTwoDigits)}`;
+}
+
+function buildYearMonthRange(yearMonths: string[], label: string): {
+  start: string;
+  end: string;
+  yearMonths: string[];
+  label: string;
+} {
+  const firstYm = yearMonths[0];
+  const lastYm = yearMonths[yearMonths.length - 1];
+  const firstYear = Number(firstYm.slice(0, 4));
+  const firstMonth = Number(firstYm.slice(5, 7));
+  const lastYear = Number(lastYm.slice(0, 4));
+  const lastMonth = Number(lastYm.slice(5, 7));
+  const lastDays = getDaysInBsMonth(lastYear, lastMonth);
+
+  return {
+    start: formatBsIso(firstYear, firstMonth, 1),
+    end: formatBsIso(lastYear, lastMonth, lastDays),
+    yearMonths,
+    label,
+  };
+}
+
+export function getFiscalYearRange(fyStartYear: number) {
+  const y1 = fyStartYear;
+  const y2 = fyStartYear + 1;
+  const yearMonths = [
+    `${y1}-04`,
+    `${y1}-05`,
+    `${y1}-06`,
+    `${y1}-07`,
+    `${y1}-08`,
+    `${y1}-09`,
+    `${y1}-10`,
+    `${y1}-11`,
+    `${y1}-12`,
+    `${y2}-01`,
+    `${y2}-02`,
+    `${y2}-03`,
+  ];
+  return buildYearMonthRange(yearMonths, `${formatFiscalYearLabel(fyStartYear)} (साउन–असार)`);
+}
+
+export function getFiscalTrimesterRange(fyStartYear: number, trimester: FiscalTrimester) {
+  const y1 = fyStartYear;
+  const y2 = fyStartYear + 1;
+  const map: Record<FiscalTrimester, string[]> = {
+    t1: [`${y1}-04`, `${y1}-05`, `${y1}-06`, `${y1}-07`],
+    t2: [`${y1}-08`, `${y1}-09`, `${y1}-10`, `${y1}-11`],
+    t3: [`${y1}-12`, `${y2}-01`, `${y2}-02`, `${y2}-03`],
+  };
+  return buildYearMonthRange(
+    map[trimester],
+    `${formatFiscalYearLabel(fyStartYear)} · ${FISCAL_TRIMESTER_LABELS[trimester]}`
+  );
+}
+
+export function getFiscalQuarterRange(fyStartYear: number, quarter: FiscalQuarter) {
+  const y1 = fyStartYear;
+  const y2 = fyStartYear + 1;
+  const map: Record<FiscalQuarter, string[]> = {
+    q1: [`${y1}-04`, `${y1}-05`, `${y1}-06`],
+    q2: [`${y1}-07`, `${y1}-08`, `${y1}-09`],
+    q3: [`${y1}-10`, `${y1}-11`, `${y1}-12`],
+    q4: [`${y2}-01`, `${y2}-02`, `${y2}-03`],
+  };
+  return buildYearMonthRange(
+    map[quarter],
+    `${formatFiscalYearLabel(fyStartYear)} · ${FISCAL_QUARTER_LABELS[quarter]}`
+  );
+}
+
+export function enumerateBsYearMonthsBetween(startYm: string, endYm: string): string[] {
+  const result: string[] = [];
+  let y = Number(startYm.slice(0, 4));
+  let m = Number(startYm.slice(5, 7));
+  const endY = Number(endYm.slice(0, 4));
+  const endM = Number(endYm.slice(5, 7));
+
+  if (!y || !m || !endY || !endM) return [];
+
+  for (let i = 0; i < 120; i++) {
+    const ym = `${y}-${pad2(m)}`;
+    if (ym > `${endY}-${pad2(endM)}`) break;
+    result.push(ym);
+    m += 1;
+    if (m > 12) {
+      m = 1;
+      y += 1;
+    }
+  }
+  return result;
+}
+

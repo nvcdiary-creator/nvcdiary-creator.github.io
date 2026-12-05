@@ -23,6 +23,7 @@ export type NavTab =
   | 'emp-templates'
   | 'sup-overview'
   | 'sup-reviews'
+  | 'sup-templates'
   | 'admin-overview'
   | 'profile';
 
@@ -76,6 +77,12 @@ export const AppShell: React.FC<AppShellProps> = ({
             label: 'प्रतिवेदन समीक्षा र स्वीकृति',
             shortLabel: 'स्वीकृति',
             icon: ClipboardCheck,
+          },
+          {
+            id: 'sup-templates',
+            label: 'शाखा मानक कार्य सूची',
+            shortLabel: 'मानक कार्य',
+            icon: ClipboardList,
           },
           {
             id: 'profile',
