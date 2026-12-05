@@ -1047,13 +1047,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </div>
           )}
 
-          {/* Section A: Branch Head Management (6 NVC Departments) */}
+          {/* Section A: Branch Head Management (NVC Departments) */}
           <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
             <div className="p-5 border-b border-slate-200 flex items-center gap-2">
               <Building2 className="w-4 h-4 text-[#1e3a8a]" />
               <div>
                 <h3 className="text-sm font-semibold text-slate-900">
-                  शाखा प्रमुख (Branch Supervisor) व्यवस्थापन — ६ शाखा
+                  शाखा प्रमुख (Branch Supervisor) व्यवस्थापन — {toNepaliDigits(NVC_DEPARTMENTS.length)} शाखा
                 </h3>
                 <p className="text-xs text-slate-500">
                   प्रत्येक शाखाको प्रमुख तोक्दा सम्बन्धित व्यक्ति स्वतः सुपरीवेक्षक भूमिकामा अद्यावधिक हुन्छ र उक्त शाखाका कर्मचारीको प्रतिवेदन स्वीकृति अधिकार प्राप्त गर्दछ।
@@ -1553,7 +1553,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   onClick={handleExportBranchSummaryCsv}
                   className="w-full text-left px-3.5 py-2 text-xs text-slate-700 hover:bg-slate-50 cursor-pointer"
                 >
-                  ६ शाखागत तुलनात्मक सारांश (CSV)
+                  {toNepaliDigits(NVC_DEPARTMENTS.length)} शाखागत तुलनात्मक सारांश (CSV)
                 </button>
                 <button
                   type="button"
