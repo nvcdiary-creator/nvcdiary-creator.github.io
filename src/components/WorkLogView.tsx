@@ -533,7 +533,7 @@ export const WorkLogView: React.FC<WorkLogViewProps> = ({
     const addedMinutes = chosen.reduce((s, l) => s + l.timeSpentMinutes, 0);
     if (existingDayMinutes + addedMinutes > 1440) {
       setError(
-        `चयनित कार्यहरू (${formatDurationNepali(addedMinutes)}) र यस दिनको पहिलेको समय जोड्दा २४ घण्टा (१४४० मिनेट) नाघ्ने भएकाले सार्न सकिएन।`
+        `चयन गरिएका कार्यहरू (${formatDurationNepali(addedMinutes)}) र यस दिनको पहिलेको समय जोड्दा २४ घण्टा (१४४० मिनेट) नाघ्ने भएकाले सार्न सकिएन।`
       );
       return;
     }
@@ -891,7 +891,7 @@ export const WorkLogView: React.FC<WorkLogViewProps> = ({
                 <CopyPlus className="w-3.5 h-3.5" />
                 {copyingBatch
                   ? 'सारिँदैछ...'
-                  : 'चयनित कार्यहरू आजको मस्यौदामा सार्नुहोस्'}
+                  : 'चयन गरिएका कार्यहरू आजको मस्यौदामा सार्नुहोस्'}
               </button>
             </div>
           </div>
