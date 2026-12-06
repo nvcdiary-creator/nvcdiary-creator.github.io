@@ -23,20 +23,20 @@ export const LoginScreen: React.FC = () => {
 
       {/* Top official crimson/navy bar */}
       <div className="relative z-10 h-1.5 bg-[#dc2626] w-full" />
-      <header className="relative z-10 bg-white/95 backdrop-blur-sm border-b border-slate-200 px-6 py-3.5">
+      <header className="relative z-10 bg-white/95 backdrop-blur-sm border-b border-slate-200 px-6 py-4">
         <div className="max-w-5xl mx-auto flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3 min-w-0">
-            <NepalEmblem className="w-11 h-11 shrink-0" />
+          <div className="flex items-center gap-3.5 min-w-0">
+            <NepalEmblem className="w-12 h-12 shrink-0" />
             <div className="min-w-0">
-              <p className="text-xs font-semibold text-[#dc2626] truncate">
+              <p className="text-[13.5px] font-semibold text-[#dc2626] truncate">
                 नेपाल सरकार
               </p>
-              <h1 className="text-base sm:text-lg font-bold text-[#1e3a8a] truncate">
+              <h1 className="text-[18px] sm:text-[20px] font-bold text-[#1e3a8a] truncate">
                 राष्ट्रिय सतर्कता केन्द्र
               </h1>
             </div>
           </div>
-          <span className="hidden sm:inline-block text-xs font-medium text-slate-700 tabular-nums whitespace-nowrap shrink-0">
+          <span className="hidden sm:inline-block text-[13.5px] font-medium text-slate-700 tabular-nums whitespace-nowrap shrink-0">
             {todayBs}
           </span>
         </div>

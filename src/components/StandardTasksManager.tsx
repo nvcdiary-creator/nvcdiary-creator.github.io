@@ -88,7 +88,7 @@ export const StandardTasksManager: React.FC<StandardTasksManagerProps> = ({
     setFeedback(null);
 
     if (!taskTitle.trim()) {
-      setError('कृपया मानक कार्यको शीर्षक लेख्नुहोस्।');
+      setError('कृपया नमूना कार्यको शीर्षक लेख्नुहोस्।');
       return;
     }
 
@@ -108,10 +108,10 @@ export const StandardTasksManager: React.FC<StandardTasksManagerProps> = ({
         createdByRole: actorRole,
       });
       setTaskTitle('');
-      setFeedback('नयाँ मानक कार्य सफलतापूर्वक सूचीकृत गरियो।');
+      setFeedback('नयाँ नमूना कार्य सफलतापूर्वक सूचीकृत गरियो।');
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : 'मानक कार्य थप्न समस्या देखियो।'
+        err instanceof Error ? err.message : 'नमूना कार्य थप्न समस्या देखियो।'
       );
     } finally {
       setSaving(false);
@@ -133,7 +133,7 @@ export const StandardTasksManager: React.FC<StandardTasksManagerProps> = ({
     setError(null);
     setFeedback(null);
     if (!editTitle.trim()) {
-      setError('मानक कार्यको शीर्षक खाली हुनुहुँदैन।');
+      setError('नमूना कार्यको शीर्षक खाली हुनुहुँदैन।');
       return;
     }
     setSaving(true);
@@ -150,10 +150,10 @@ export const StandardTasksManager: React.FC<StandardTasksManagerProps> = ({
         actorRole
       );
       setEditingId(null);
-      setFeedback('मानक कार्य अद्यावधिक गरियो।');
+      setFeedback('नमूना कार्य अद्यावधिक गरियो।');
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : 'मानक कार्य अद्यावधिक गर्न सकिएन।'
+        err instanceof Error ? err.message : 'नमूना कार्य अद्यावधिक गर्न सकिएन।'
       );
     } finally {
       setSaving(false);
@@ -167,10 +167,10 @@ export const StandardTasksManager: React.FC<StandardTasksManagerProps> = ({
     try {
       await deleteStandardBranchTask(task.id);
       if (editingId === task.id) setEditingId(null);
-      setFeedback(`"${task.taskTitle}" मानक कार्य सूचीबाट हटाइयो।`);
+      setFeedback(`"${task.taskTitle}" नमूना कार्य सूचीबाट हटाइयो।`);
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : 'मानक कार्य हटाउन सकिएन।'
+        err instanceof Error ? err.message : 'नमूना कार्य हटाउन सकिएन।'
       );
     } finally {
       setDeletingId(null);
@@ -182,13 +182,13 @@ export const StandardTasksManager: React.FC<StandardTasksManagerProps> = ({
       <div>
         <h2 className="text-xl font-bold text-slate-900">
           {actorRole === 'admin'
-            ? 'केन्द्रीय तथा शाखा मानक कार्य टेम्प्लेट व्यवस्थापन'
-            : 'शाखा स्तरीय मानक कार्य सूची व्यवस्थापन'}
+            ? 'केन्द्रीय तथा शाखा नमूना कार्य टेम्प्लेट व्यवस्थापन'
+            : 'शाखा स्तरीय नमूना कार्य सूची व्यवस्थापन'}
         </h2>
         <p className="mt-1 text-sm text-slate-600">
           {actorRole === 'admin'
-            ? 'प्रशासकले सम्पूर्ण केन्द्र वा निश्चित शाखाका लागि अनिवार्य/मानक कार्य टेम्प्लेट तोक्न सक्नुहुन्छ। कर्मचारीको दैनिक अभिलेख फारममा यी कार्यहरू स्वतः उपलब्ध हुनेछन्।'
-            : `तपाईंको शाखा (${fixedDepartment || ''}) का कर्मचारीहरूले दैनिक कार्य अभिलेखमा प्रयोग गर्ने मानक कार्यहरू यहाँबाट थप्नुहोस् वा परिमार्जन गर्नुहोस्।`}
+            ? 'प्रशासकले सम्पूर्ण केन्द्र वा निश्चित शाखाका लागि अनिवार्य/नमूना कार्य टेम्प्लेट तोक्न सक्नुहुन्छ। कर्मचारीको दैनिक अभिलेख फारममा यी कार्यहरू स्वतः उपलब्ध हुनेछन्।'
+            : `तपाईंको शाखा (${fixedDepartment || ''}) का कर्मचारीहरूले दैनिक कार्य अभिलेखमा प्रयोग गर्ने नमूना कार्यहरू यहाँबाट थप्नुहोस् वा परिमार्जन गर्नुहोस्।`}
         </p>
       </div>
 
@@ -215,7 +215,7 @@ export const StandardTasksManager: React.FC<StandardTasksManagerProps> = ({
       >
         <div className="flex items-center gap-2">
           <ClipboardList className="w-4 h-4 text-[#1e3a8a]" />
-          <h3 className="text-sm font-semibold text-slate-900">नयाँ मानक कार्य थप्नुहोस्</h3>
+          <h3 className="text-sm font-semibold text-slate-900">नयाँ नमूना कार्य थप्नुहोस्</h3>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-12 gap-3.5 items-end">
@@ -234,7 +234,7 @@ export const StandardTasksManager: React.FC<StandardTasksManagerProps> = ({
                 className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:border-[#1e3a8a]"
               >
                 <option value={ALL_BRANCHES_SCOPE}>
-                  {ALL_BRANCHES_SCOPE} (केन्द्रीय साझा मानक)
+                  {ALL_BRANCHES_SCOPE} (केन्द्रीय साझा नमूना)
                 </option>
                 {NVC_DEPARTMENTS.map((dept) => (
                   <option key={dept} value={dept}>
@@ -254,7 +254,7 @@ export const StandardTasksManager: React.FC<StandardTasksManagerProps> = ({
               htmlFor="std-task-title"
               className="block text-xs font-medium text-slate-700 mb-1"
             >
-              मानक कार्यको शीर्षक
+              नमूना कार्यको शीर्षक
             </label>
             <input
               id="std-task-title"
@@ -321,7 +321,7 @@ export const StandardTasksManager: React.FC<StandardTasksManagerProps> = ({
                 onChange={(e) => setIsMandatory(e.target.checked)}
                 className="w-4 h-4 accent-[#dc2626] rounded"
               />
-              <span>अनिवार्य मानक कार्य (Mandatory)</span>
+              <span>अनिवार्य नमूना कार्य (Mandatory)</span>
             </label>
           </div>
 
@@ -331,7 +331,7 @@ export const StandardTasksManager: React.FC<StandardTasksManagerProps> = ({
             className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-sm font-semibold text-white bg-[#1e3a8a] hover:bg-[#172e6e] disabled:opacity-60 rounded-lg transition-colors cursor-pointer shrink-0"
           >
             <Plus className="w-4 h-4" />
-            {saving ? 'सेभ हुँदैछ...' : 'मानक कार्य थप्नुहोस्'}
+            {saving ? 'सेभ हुँदैछ...' : 'नमूना कार्य थप्नुहोस्'}
           </button>
         </div>
       </form>
@@ -342,7 +342,7 @@ export const StandardTasksManager: React.FC<StandardTasksManagerProps> = ({
           <div className="flex items-center gap-2">
             <Building2 className="w-4 h-4 text-[#1e3a8a]" />
             <h3 className="text-sm font-semibold text-slate-900">
-              सूचीकृत मानक कार्यहरू ({toNepaliDigits(visibleTasks.length)})
+              सूचीकृत नमूना कार्यहरू ({toNepaliDigits(visibleTasks.length)})
             </h3>
           </div>
 
@@ -375,7 +375,7 @@ export const StandardTasksManager: React.FC<StandardTasksManagerProps> = ({
           </div>
         ) : visibleTasks.length === 0 ? (
           <div className="p-8 text-center text-sm text-slate-500">
-            यस शाखाका लागि कुनै मानक कार्य तोकिएको छैन। माथिको फारमबाट थप्नुहोस्।
+            यस शाखाका लागि कुनै नमूना कार्य तोकिएको छैन। माथिको फारमबाट थप्नुहोस्।
           </div>
         ) : (
           <ul className="divide-y divide-slate-100">
@@ -451,7 +451,7 @@ export const StandardTasksManager: React.FC<StandardTasksManagerProps> = ({
                               onChange={(e) => setEditMandatory(e.target.checked)}
                               className="w-4 h-4 accent-[#dc2626]"
                             />
-                            <span>अनिवार्य मानक कार्य</span>
+                            <span>अनिवार्य नमूना कार्य</span>
                           </label>
                         </div>
 
@@ -488,7 +488,7 @@ export const StandardTasksManager: React.FC<StandardTasksManagerProps> = ({
                               task.isMandatory ? 'text-[#dc2626]' : 'text-[#1e3a8a]'
                             }`}
                           >
-                            {task.isMandatory ? '[अनिवार्य मानक कार्य]' : '[मानक कार्य]'}
+                            {task.isMandatory ? '[अनिवार्य नमूना कार्य]' : '[नमूना कार्य]'}
                           </span>
                         </div>
                         <div className="mt-1 flex items-center gap-2 flex-wrap text-xs text-slate-500">
@@ -499,7 +499,7 @@ export const StandardTasksManager: React.FC<StandardTasksManagerProps> = ({
                             <>
                               <span aria-hidden="true">·</span>
                               <span className="tabular-nums">
-                                मानक समय: {formatDurationNepali(task.defaultMinutes)}
+                                नमूना समय: {formatDurationNepali(task.defaultMinutes)}
                               </span>
                             </>
                           )}
@@ -536,7 +536,7 @@ export const StandardTasksManager: React.FC<StandardTasksManagerProps> = ({
                         ) : (
                           <span className="inline-flex items-center gap-1 text-xs text-slate-400">
                             <Lock className="w-3.5 h-3.5" />
-                            केन्द्रीय मानक (Read-only)
+                            केन्द्रीय नमूना (Read-only)
                           </span>
                         )}
                       </div>

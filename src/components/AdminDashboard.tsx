@@ -1049,7 +1049,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         <div>
           <h2 className="text-xl font-bold text-slate-900">केन्द्रीय प्रशासक ड्यासबोर्ड</h2>
           <p className="mt-1 text-sm text-slate-600">
-            समग्र कार्यबोझ क्षमता, उजुरी छानविन प्रगति, कर्मचारी शाखा सरुवा/भूमिका र मानक कार्य टेम्प्लेट व्यवस्थापन।
+            समग्र कार्यबोझ क्षमता, उजुरी छानविन प्रगति, कर्मचारी शाखा सरुवा/भूमिका र नमूना कार्य टेम्प्लेट व्यवस्थापन।
           </p>
         </div>
 
@@ -1088,7 +1088,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             }`}
           >
             <ClipboardList className="w-3.5 h-3.5" />
-            <span>मानक कार्य टेम्प्लेट</span>
+            <span>नमूना कार्य टेम्प्लेट</span>
           </button>
         </div>
       </div>
@@ -1739,7 +1739,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     <tr>
                       <th className="px-5 py-3 font-semibold">शाखा / शाखा प्रमुख</th>
                       <th className="px-4 py-3 font-semibold text-right">जनशक्ति · कार्य</th>
-                      <th className="px-4 py-3 font-semibold text-right">समय / मानक</th>
+                      <th className="px-4 py-3 font-semibold text-right">समय / नमूना</th>
                       <th className="px-4 py-3 font-semibold">क्षमता (%)</th>
                       <th className="px-4 py-3 font-semibold text-right">उजुरी (+ / - / बाँकी)</th>
                       <th className="px-5 py-3 font-semibold text-right">फर्छ्यौट दर</th>
@@ -1777,7 +1777,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               {formatDurationNepali(row.totalMinutes)}
                             </div>
                             <div className="text-slate-500">
-                              मानक: {formatDurationNepali(row.expectedMinutes)}
+                              नमूना: {formatDurationNepali(row.expectedMinutes)}
                             </div>
                           </td>
                           <td className="px-4 py-3 w-44">
@@ -1970,7 +1970,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     <tr>
                       <th className="px-5 py-3 font-semibold">नाम / शाखा</th>
                       <th className="px-4 py-3 font-semibold">भूमिका</th>
-                      <th className="px-4 py-3 font-semibold text-right">कार्य समय / मानक</th>
+                      <th className="px-4 py-3 font-semibold text-right">कार्य समय / नमूना</th>
                       <th className="px-4 py-3 font-semibold">कार्यबोझ क्षमता (%)</th>
                       <th className="px-4 py-3 font-semibold text-right">उजुरी (+ / - / बाँकी)</th>
                       <th className="px-5 py-3 font-semibold text-right">स्थिति · बिदा/काज</th>
@@ -2010,7 +2010,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             {formatDurationNepali(row.totalMinutes)}
                           </div>
                           <div className="text-[11px] text-slate-500">
-                            मानक: {formatDurationNepali(row.capacity.expectedMinutes)}
+                            नमूना: {formatDurationNepali(row.capacity.expectedMinutes)}
                           </div>
                         </td>
                         <td className="px-4 py-3 w-52">

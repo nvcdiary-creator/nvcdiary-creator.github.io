@@ -125,7 +125,7 @@ export const TaskTemplatesView: React.FC<TaskTemplatesViewProps> = ({
         <div>
           <h2 className="text-xl font-bold text-slate-900">दैनिक कार्य सूची (Master Task List)</h2>
           <p className="mt-1 text-sm text-slate-600">
-            प्रशासन/शाखा प्रमुखले तोकेको मानक कार्यसूची तथा तपाईंको व्यक्तिगत नियमित कार्य यहाँ
+            प्रशासन/शाखा प्रमुखले तोकेको नमूना कार्यसूची तथा तपाईंको व्यक्तिगत नियमित कार्य यहाँ
             व्यवस्थापन गर्नुहोस्।
           </p>
         </div>
@@ -150,7 +150,7 @@ export const TaskTemplatesView: React.FC<TaskTemplatesViewProps> = ({
               <Building2 className="w-4 h-4 text-[#1e3a8a]" />
               <div>
                 <h3 className="text-sm font-semibold text-slate-900">
-                  केन्द्रीय तथा शाखा मानक कार्यसूची ({toNepaliDigits(standardTasks.length)})
+                  केन्द्रीय तथा शाखा नमूना कार्यसूची ({toNepaliDigits(standardTasks.length)})
                 </h3>
                 <p className="text-xs text-slate-500">
                   {department} · दैनिक कार्य सम्पादन फारममा स्वतः उपलब्ध हुन्छ
@@ -182,7 +182,7 @@ export const TaskTemplatesView: React.FC<TaskTemplatesViewProps> = ({
                           std.isMandatory ? 'text-[#dc2626]' : 'text-[#1e3a8a]'
                         }`}
                       >
-                        {std.isMandatory ? 'अनिवार्य मानक कार्य' : 'मानक कार्य'}
+                        {std.isMandatory ? 'अनिवार्य नमूना कार्य' : 'नमूना कार्य'}
                       </span>
                       <span aria-hidden="true">·</span>
                       <span>{std.category}</span>

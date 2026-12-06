@@ -12,19 +12,63 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['pwa-192.png', 'pwa-512.png', 'pwa-maskable-512.png'],
+        includeAssets: [
+          'favicon.ico',
+          'apple-touch-icon.png',
+          'icon.svg',
+          'pwa-192x192.png',
+          'pwa-512x512.png',
+          'pwa-maskable-512x512.png',
+        ],
+        manifest: {
+          id: '/',
+          name: 'राष्ट्रिय सतर्कता केन्द्र — कार्यबोझ विश्लेषण डायरी',
+          short_name: 'NVC डायरी',
+          description:
+            'राष्ट्रिय सतर्कता केन्द्रको दैनिक कार्य सम्पादन, उजुरी छानविन तथा कार्यबोझ विश्लेषण प्रणाली।',
+          theme_color: '#1e3a8a',
+          background_color: '#f8fafc',
+          display: 'standalone',
+          start_url: '/',
+          scope: '/',
+          lang: 'ne',
+          icons: [
+            {
+              src: '/pwa-192x192.png',
+              sizes: '192x192',
+              type: 'image/png',
+              purpose: 'any',
+            },
+            {
+              src: '/pwa-512x512.png',
+              sizes: '512x512',
+              type: 'image/png',
+              purpose: 'any',
+            },
+            {
+              src: '/pwa-maskable-512x512.png',
+              sizes: '512x512',
+              type: 'image/png',
+              purpose: 'maskable',
+            },
+          ],
+        },
         workbox: {
-          // Cache all JS/CSS/HTML assets for offline use
-          globPatterns: ['**/*.{js,css,html,woff2,woff,ttf,svg,png,ico}'],
-          // Runtime cache for Google Fonts
+          maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
+          globPatterns: ['**/*.{js,css,html,ico,png,svg,webp,jpg,woff,woff2}'],
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
               handler: 'CacheFirst',
               options: {
                 cacheName: 'google-fonts-cache',
-                expiration: { maxEntries: 10, maxAgeSeconds: 60 * 60 * 24 * 365 },
-                cacheableResponse: { statuses: [0, 200] },
+                expiration: {
+                  maxEntries: 10,
+                  maxAgeSeconds: 60 * 60 * 24 * 365,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
               },
             },
             {
@@ -32,63 +76,20 @@ export default defineConfig(() => {
               handler: 'CacheFirst',
               options: {
                 cacheName: 'gstatic-fonts-cache',
-                expiration: { maxEntries: 20, maxAgeSeconds: 60 * 60 * 24 * 365 },
-                cacheableResponse: { statuses: [0, 200] },
+                expiration: {
+                  maxEntries: 10,
+                  maxAgeSeconds: 60 * 60 * 24 * 365,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
               },
-            },
-          ],
-          navigateFallback: 'index.html',
-          navigateFallbackDenylist: [/^\/api\//],
-        },
-        manifest: {
-          name: 'राष्ट्रिय सतर्कता केन्द्र — कार्यबोझ विश्लेषण',
-          short_name: 'NVC डायरी',
-          description: 'National Vigilance Centre Employee Workload Tracking & Analysis System',
-          theme_color: '#1e3a8a',
-          background_color: '#f8fafc',
-          display: 'standalone',
-          orientation: 'portrait-primary',
-          scope: '/',
-          start_url: '/',
-          lang: 'ne',
-          icons: [
-            {
-              src: 'pwa-192.png',
-              sizes: '192x192',
-              type: 'image/png',
-            },
-            {
-              src: 'pwa-512.png',
-              sizes: '512x512',
-              type: 'image/png',
-            },
-            {
-              src: 'pwa-maskable-512.png',
-              sizes: '512x512',
-              type: 'image/png',
-              purpose: 'maskable',
-            },
-          ],
-          categories: ['productivity', 'government'],
-          shortcuts: [
-            {
-              name: 'दैनिक कार्य सम्पादन',
-              short_name: 'कार्य अभिलेख',
-              description: 'आजको कार्य लग गर्नुहोस्',
-              url: '/?tab=emp-logs',
-              icons: [{ src: 'pwa-192.png', sizes: '192x192' }],
-            },
-            {
-              name: 'ड्यासबोर्ड',
-              short_name: 'ड्यासबोर्ड',
-              description: 'कार्यबोझ विश्लेषण हेर्नुहोस्',
-              url: '/?tab=emp-dashboard',
-              icons: [{ src: 'pwa-192.png', sizes: '192x192' }],
             },
           ],
         },
         devOptions: {
-          enabled: false, // dev मा SW चलाउँदा Firebase SDK सँग conflict हुन्छ
+          enabled: true,
+          type: 'module',
         },
       }),
       // Copies src/assets into dist/ so root-relative URLs like

@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import {
   BarChart3,
-  Bell,
   ChevronLeft,
   ChevronRight,
   ClipboardCheck,
@@ -13,11 +12,20 @@ import {
   UserCog,
   X,
 } from 'lucide-react';
-import { NavTab, UserProfile } from '../types';
+import { UserProfile } from '../types';
 import { formatBsDisplay, getTodayBs } from '../utils/nepaliCalendar';
 import { NepalEmblem } from './NepalEmblem';
 
-export type { NavTab };
+export type NavTab =
+  | 'emp-dashboard'
+  | 'emp-logs'
+  | 'emp-complaints'
+  | 'emp-templates'
+  | 'sup-overview'
+  | 'sup-reviews'
+  | 'sup-templates'
+  | 'admin-overview'
+  | 'profile';
 
 interface NavItem {
   id: NavTab;
@@ -32,8 +40,6 @@ interface AppShellProps {
   onSelectTab: (tab: NavTab) => void;
   onSignOut: () => void;
   isAdmin?: boolean;
-  unreadCount?: number;
-  onBellClick?: () => void;
   children: React.ReactNode;
 }
 
@@ -43,8 +49,6 @@ export const AppShell: React.FC<AppShellProps> = ({
   onSelectTab,
   onSignOut,
   isAdmin = false,
-  unreadCount = 0,
-  onBellClick,
   children,
 }) => {
   const [collapsed, setCollapsed] = useState(false);
@@ -76,8 +80,8 @@ export const AppShell: React.FC<AppShellProps> = ({
           },
           {
             id: 'sup-templates',
-            label: 'शाखा मानक कार्य सूची',
-            shortLabel: 'मानक कार्य',
+            label: 'शाखा नमूना कार्य सूची',
+            shortLabel: 'नमूना कार्य',
             icon: ClipboardList,
           },
           {
@@ -134,13 +138,21 @@ export const AppShell: React.FC<AppShellProps> = ({
         }`}
       >
         <div className="h-1 bg-[#dc2626] w-full" />
-        <div className="p-4 flex items-center justify-between gap-2 border-b border-white/10">
+        <div
+          className={`border-b border-white/10 ${
+            collapsed
+              ? 'px-2 py-3 flex flex-col items-center gap-2'
+              : 'p-4 flex items-center justify-between gap-2'
+          }`}
+        >
           <div className="flex items-center gap-3 min-w-0">
-            <NepalEmblem className="w-9 h-9 shrink-0" />
+            <NepalEmblem
+              className={collapsed ? 'w-12 h-12 shrink-0' : 'w-10 h-10 shrink-0'}
+            />
             {!collapsed && (
               <div className="min-w-0">
-                <p className="text-[11px] text-blue-200 truncate">नेपाल सरकार</p>
-                <p className="text-sm font-bold text-white truncate">
+                <p className="text-xs text-blue-200 truncate">नेपाल सरकार</p>
+                <p className="text-[15.5px] font-bold text-white truncate">
                   राष्ट्रिय सतर्कता केन्द्र
                 </p>
               </div>
@@ -150,7 +162,7 @@ export const AppShell: React.FC<AppShellProps> = ({
             type="button"
             onClick={() => setCollapsed((prev) => !prev)}
             aria-label={collapsed ? 'साइडबार खोल्नुहोस्' : 'साइडबार संकुचित गर्नुहोस्'}
-            className="p-1.5 rounded-lg text-blue-200 hover:text-white hover:bg-white/10 transition-colors shrink-0"
+            className="p-1.5 rounded-lg text-blue-200 hover:text-white hover:bg-white/10 transition-colors shrink-0 cursor-pointer"
           >
             {collapsed ? (
               <ChevronRight className="w-4 h-4" />
@@ -210,35 +222,29 @@ export const AppShell: React.FC<AppShellProps> = ({
         </div>
       </aside>
 
-      {/* Mobile Top Header (Compact <= 56px) */}
+      {/* Mobile Top Header */}
       <header className="lg:hidden sticky top-0 z-30 bg-[#1e3a8a] text-white border-b border-blue-900">
         <div className="h-1 bg-[#dc2626] w-full" />
-        <div className="px-4 h-12 flex items-center justify-between gap-3">
+        <div className="px-4 h-[54px] flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
-            <NepalEmblem className="w-7 h-7 shrink-0" />
-            <span className="text-sm font-bold truncate">राष्ट्रिय सतर्कता केन्द्र</span>
+            <NepalEmblem className="w-8 h-8 shrink-0" />
+            <span className="text-[15.5px] font-bold truncate">राष्ट्रिय सतर्कता केन्द्र</span>
           </div>
-          <div className="flex items-center gap-1">
-            {onBellClick && (
-              <button
-                type="button"
-                onClick={onBellClick}
-                aria-label={`सूचनाहरू${unreadCount > 0 ? ` (${unreadCount} नयाँ)` : ''}`}
-                className="relative p-2 rounded-lg hover:bg-white/10"
-              >
-                <Bell className="w-5 h-5" />
-                {unreadCount > 0 && (
-                  <span className="absolute top-1 right-1 min-w-[14px] h-3.5 flex items-center justify-center rounded-full bg-[#dc2626] text-white text-[9px] font-bold px-0.5">
-                    {unreadCount > 9 ? '9+' : unreadCount}
-                  </span>
-                )}
-              </button>
-            )}
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={onSignOut}
+              title="लग-आउट गर्नुहोस्"
+              aria-label="लग-आउट गर्नुहोस्"
+              className="p-2 rounded-lg text-blue-100 hover:text-white hover:bg-[#dc2626] transition-colors cursor-pointer"
+            >
+              <LogOut className="w-4.5 h-4.5" />
+            </button>
             <button
               type="button"
               onClick={() => setMobileDrawerOpen(true)}
               aria-label="मेनु खोल्नुहोस्"
-              className="p-2 rounded-lg hover:bg-white/10"
+              className="p-2 rounded-lg hover:bg-white/10 cursor-pointer"
             >
               <Menu className="w-5 h-5" />
             </button>
@@ -314,8 +320,8 @@ export const AppShell: React.FC<AppShellProps> = ({
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0">
         {/* Desktop Top Bar */}
-        <header className="hidden lg:flex items-center justify-between gap-8 px-8 py-3.5 bg-white border-b border-slate-200">
-          <div className="flex items-center gap-2 text-xs text-slate-500 min-w-0">
+        <header className="hidden lg:flex items-center justify-between gap-8 px-8 py-4 min-h-[60px] bg-white border-b border-slate-200">
+          <div className="flex items-center gap-2 text-[13.5px] text-slate-500 min-w-0">
             <span className="font-semibold text-[#1e3a8a] whitespace-nowrap">
               कार्यबोझ विश्लेषण प्रणाली
             </span>
@@ -323,26 +329,20 @@ export const AppShell: React.FC<AppShellProps> = ({
             <span className="truncate">{profile.department}</span>
           </div>
 
-          <div className="flex items-center gap-6 shrink-0 text-xs text-slate-600">
+          <div className="flex items-center gap-5 shrink-0 text-[13.5px] text-slate-600">
             <span className="font-medium tabular-nums whitespace-nowrap">{todayBs}</span>
-            {onBellClick && (
-              <button
-                type="button"
-                onClick={onBellClick}
-                aria-label={`सूचनाहरू${unreadCount > 0 ? ` (${unreadCount} नयाँ)` : ''}`}
-                className="relative p-1.5 rounded-lg text-slate-500 hover:text-[#1e3a8a] hover:bg-slate-100 transition-colors"
-              >
-                <Bell className="w-4 h-4" />
-                {unreadCount > 0 && (
-                  <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 flex items-center justify-center rounded-full bg-[#dc2626] text-white text-[10px] font-bold px-0.5">
-                    {unreadCount > 9 ? '9+' : unreadCount}
-                  </span>
-                )}
-              </button>
-            )}
             <span className="font-semibold text-slate-900 whitespace-nowrap">
               {profile.name}
             </span>
+            <button
+              type="button"
+              onClick={onSignOut}
+              title="लग-आउट गर्नुहोस्"
+              aria-label="लग-आउट गर्नुहोस्"
+              className="p-2 rounded-lg text-slate-500 hover:text-[#dc2626] hover:bg-red-50 transition-colors cursor-pointer"
+            >
+              <LogOut className="w-4.5 h-4.5" />
+            </button>
           </div>
         </header>
 

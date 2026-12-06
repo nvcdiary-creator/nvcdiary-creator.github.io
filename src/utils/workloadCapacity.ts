@@ -63,7 +63,7 @@ export function getStandardOfficeMinutesForBsDate(bsDate: string): {
 } {
   const parsed = parseBsDate(bsDate);
   if (!parsed) {
-    return { minutes: 420, seasonLabel: 'मानक ७ घण्टा', isSaturday: false };
+    return { minutes: 420, seasonLabel: 'नमूना ७ घण्टा', isSaturday: false };
   }
 
   const weekday = getBsWeekdayIndex(bsDate);

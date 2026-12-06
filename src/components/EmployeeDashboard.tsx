@@ -867,8 +867,8 @@ export const EmployeeDashboard: React.FC<EmployeeDashboardProps> = ({
                     overloadedDaysInScope.length > 4
                       ? ` लगायत ${toNepaliDigits(overloadedDaysInScope.length)} दिन`
                       : ''
-                  } मा मानक कार्यालय समयभन्दा बढी कार्य समय दर्ता भएको छ।`
-                : 'यस अवधिको कुल कार्य समय अपेक्षित मानक समयको ११०% भन्दा बढी पुगेको छ।'}
+                  } मा नमूना कार्यालय समयभन्दा बढी कार्य समय दर्ता भएको छ।`
+                : 'यस अवधिको कुल कार्य समय अपेक्षित नमूना समयको ११०% भन्दा बढी पुगेको छ।'}
             </span>
           </div>
         )}

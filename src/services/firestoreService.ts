@@ -735,7 +735,7 @@ export async function deleteAttendanceLog(recordId: string): Promise<void> {
   }
 }
 
-// --- Standard Branch Tasks (केन्द्रीय तथा शाखा मानक कार्य सूची) ---
+// --- Standard Branch Tasks (केन्द्रीय तथा शाखा नमूना कार्य सूची) ---
 
 export interface CreateStandardTaskInput {
   department: string;
@@ -763,7 +763,7 @@ export async function createStandardBranchTask(
     throw new Error('कृपया मान्य शाखा छान्नुहोस्।');
   }
   if (!cleanTitle || !cleanCategory) {
-    throw new Error('मानक कार्यको शीर्षक र वर्ग अनिवार्य छ।');
+    throw new Error('नमूना कार्यको शीर्षक र वर्ग अनिवार्य छ।');
   }
 
   const defaultMinutes = Math.min(
@@ -806,7 +806,7 @@ export async function updateStandardBranchTask(
   const cleanTitle = sanitizeString(updates.taskTitle, SCHEMA_LIMITS.TASK_TITLE_MAX_LEN);
   const cleanCategory = sanitizeString(updates.category, SCHEMA_LIMITS.CATEGORY_MAX_LEN);
   if (!cleanTitle || !cleanCategory) {
-    throw new Error('मानक कार्यको शीर्षक र वर्ग अनिवार्य छ।');
+    throw new Error('नमूना कार्यको शीर्षक र वर्ग अनिवार्य छ।');
   }
 
   const defaultMinutes = Math.min(

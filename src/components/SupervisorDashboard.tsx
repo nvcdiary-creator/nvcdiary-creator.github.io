@@ -1290,7 +1290,7 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
                   <thead className="bg-slate-50 text-slate-500">
                     <tr>
                       <th className="px-5 py-2.5 font-semibold">कर्मचारी</th>
-                      <th className="px-4 py-2.5 font-semibold text-right">वास्तविक / मानक समय</th>
+                      <th className="px-4 py-2.5 font-semibold text-right">वास्तविक / नमूना समय</th>
                       <th className="px-4 py-2.5 font-semibold">कार्यबोझ क्षमता (%)</th>
                       <th className="px-4 py-2.5 font-semibold">क्षमता स्तर</th>
                       <th className="px-4 py-2.5 font-semibold text-right">उजुरी (+ / - / बाँकी)</th>
@@ -1337,7 +1337,7 @@ export const SupervisorDashboard: React.FC<SupervisorDashboardProps> = ({
                               {formatDurationNepali(capacity.actualMinutes)}
                             </div>
                             <div className="text-xs text-slate-500">
-                              मानक: {formatDurationNepali(capacity.expectedMinutes)}
+                              नमूना: {formatDurationNepali(capacity.expectedMinutes)}
                             </div>
                           </td>
                           <td className="px-4 py-3 w-48">

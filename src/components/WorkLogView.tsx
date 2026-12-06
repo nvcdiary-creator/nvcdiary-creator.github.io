@@ -351,7 +351,7 @@ export const WorkLogView: React.FC<WorkLogViewProps> = ({
           (t) => t.id === selectedTaskOption.slice(STANDARD_PREFIX.length)
         );
         if (!std) {
-          setError('कृपया मानक वा सूचीकृत कार्य छान्नुहोस्।');
+          setError('कृपया नमूना वा सूचीकृत कार्य छान्नुहोस्।');
           return;
         }
         finalTitle = std.taskTitle;
@@ -367,7 +367,7 @@ export const WorkLogView: React.FC<WorkLogViewProps> = ({
         finalTitle = tpl.taskTitle;
         finalCategory = tpl.category;
       } else {
-        setError('कृपया मानक वा व्यक्तिगत सूचीकृत कार्यबाट एक कार्य छान्नुहोस्।');
+        setError('कृपया नमूना वा व्यक्तिगत सूचीकृत कार्यबाट एक कार्य छान्नुहोस्।');
         return;
       }
     } else if (taskMode === 'complaint') {
@@ -933,7 +933,7 @@ export const WorkLogView: React.FC<WorkLogViewProps> = ({
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                सूचीकृत / मानक कार्य
+                सूचीकृत / नमूना कार्य
               </button>
               <button
                 type="button"
@@ -1013,7 +1013,7 @@ export const WorkLogView: React.FC<WorkLogViewProps> = ({
             <div className="md:col-span-8">
               <div className="flex items-center justify-between mb-1.5">
                 <label htmlFor="tpl-select" className="text-xs font-medium text-slate-700">
-                  मानक तथा व्यक्तिगत कार्य सूचीबाट छान्नुहोस् *
+                  नमूना तथा व्यक्तिगत कार्य सूचीबाट छान्नुहोस् *
                 </label>
                 <button
                   type="button"
@@ -1031,14 +1031,14 @@ export const WorkLogView: React.FC<WorkLogViewProps> = ({
               >
                 <option value="">
                   {standardTasks.length + templates.length > 0
-                    ? '-- मानक वा सूचीकृत कार्य छान्नुहोस् --'
+                    ? '-- नमूना वा सूचीकृत कार्य छान्नुहोस् --'
                     : '-- पहिले दैनिक कार्य सूचीमा कार्य थप्नुहोस् --'}
                 </option>
                 {standardTasks.length > 0 && (
-                  <optgroup label="शाखा / केन्द्रीय मानक कार्य सूची">
+                  <optgroup label="शाखा / केन्द्रीय नमूना कार्य सूची">
                     {standardTasks.map((std) => (
                       <option key={std.id} value={`${STANDARD_PREFIX}${std.id}`}>
-                        {std.isMandatory ? '[अनिवार्य] ' : '[मानक] '}
+                        {std.isMandatory ? '[अनिवार्य] ' : '[नमूना] '}
                         {std.taskTitle} ({std.category})
                       </option>
                     ))}
@@ -1375,7 +1375,7 @@ export const WorkLogView: React.FC<WorkLogViewProps> = ({
                 {formatDurationNepali(projectedDayMinutes)}
               </strong>
               {dayOfficeMeta.minutes > 0 &&
-                ` / मानक ${formatDurationNepali(dayOfficeMeta.minutes)}`}
+                ` / नमूना ${formatDurationNepali(dayOfficeMeta.minutes)}`}
             </span>
           </div>
 
@@ -1414,7 +1414,7 @@ export const WorkLogView: React.FC<WorkLogViewProps> = ({
             <div className="flex items-start gap-2 text-xs text-amber-800 font-medium pt-1">
               <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
               <span>
-                सूचना: यस दिनको मानक कार्यालय समय ({formatDurationNepali(dayOfficeMeta.minutes)})
+                सूचना: यस दिनको नमूना कार्यालय समय ({formatDurationNepali(dayOfficeMeta.minutes)})
                 भन्दा बढी कार्य समय (Overload) पुग्न लागेको छ।
               </span>
             </div>

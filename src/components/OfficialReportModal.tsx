@@ -165,7 +165,7 @@ export const OfficialReportModal: React.FC<OfficialReportModalProps> = ({
             </p>
           </div>
           <div className="border border-slate-200 rounded-lg p-3">
-            <p className="text-slate-500">सरकारी मानक र क्षमता</p>
+            <p className="text-slate-500">सरकारी नमूना र क्षमता</p>
             <p className="text-sm font-bold text-[#1e3a8a] mt-1 tabular-nums">
               {toNepaliDigits(report.capacity.utilizationPct)}% ({report.capacity.label})
             </p>

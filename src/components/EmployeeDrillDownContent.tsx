@@ -468,12 +468,12 @@ export const EmployeeDrillDownContent: React.FC<EmployeeDrillDownContentProps> =
       <section className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-100">
           <div className="pt-1 sm:pt-0">
-            <p className="text-[11px] font-medium text-slate-500">वास्तविक / मानक समय</p>
+            <p className="text-[11px] font-medium text-slate-500">वास्तविक / नमूना समय</p>
             <p className="mt-1 text-base font-bold text-slate-900 tabular-nums">
               {formatDurationNepali(capacity.actualMinutes)}
             </p>
             <p className="text-[11px] text-slate-500 tabular-nums">
-              मानक: {formatDurationNepali(capacity.expectedMinutes)}
+              नमूना: {formatDurationNepali(capacity.expectedMinutes)}
             </p>
           </div>
 
@@ -703,7 +703,7 @@ export const EmployeeDrillDownContent: React.FC<EmployeeDrillDownContentProps> =
                     <th className="px-4 py-2.5 font-semibold">मिति (वि.सं.)</th>
                     <th className="px-3 py-2.5 font-semibold">दिनको स्थिति</th>
                     <th className="px-3 py-2.5 font-semibold text-right">कार्य</th>
-                    <th className="px-3 py-2.5 font-semibold text-right">दर्ता / मानक समय</th>
+                    <th className="px-3 py-2.5 font-semibold text-right">दर्ता / नमूना समय</th>
                     <th className="px-4 py-2.5 font-semibold text-right">उजुरी (+ / -)</th>
                   </tr>
                 </thead>
