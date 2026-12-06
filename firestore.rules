@@ -731,5 +731,31 @@ service cloud.firestore {
           )
         );
     }
+
+    // --- Collection: notifications (In-app सूचनाहरू) ---
+    match /notifications/{notifId} {
+      // आफ्नो notification मात्र पढ्न मिल्छ
+      allow get, list: if isValidId(notifId)
+        && isVerifiedUser()
+        && (
+          isAdmin() ||
+          resource.data.recipientId == request.auth.uid
+        );
+
+      // Server-side (authenticated user submit/approve action) ले create गर्छ
+      allow create: if isValidId(notifId)
+        && isVerifiedUser()
+        && incoming().recipientId is string
+        && incoming().senderId == request.auth.uid
+        && incoming().read == false;
+
+      // आफ्नो notification मात्र mark-read गर्न मिल्छ
+      allow update: if isValidId(notifId)
+        && isVerifiedUser()
+        && existing().recipientId == request.auth.uid
+        && incoming().diff(existing()).affectedKeys().hasOnly(['read']);
+
+      allow delete: if false;
+    }
   }
 }

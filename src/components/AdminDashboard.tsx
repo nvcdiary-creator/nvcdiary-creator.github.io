@@ -105,6 +105,10 @@ interface AdminDashboardProps {
   branchSupervisorIds: Record<string, string>;
   loading: boolean;
   adminUid: string;
+  /** App.tsx बाट आउने active BS year-month filter (e.g. "२०८२-०३") */
+  filterMonth?: string;
+  /** filter बदल्दा App.tsx को state update गर्छ → Firestore re-query */
+  onFilterMonthChange?: (ym: string) => void;
 }
 
 interface WorkloadRow {
@@ -149,6 +153,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   branchSupervisorIds,
   loading,
   adminUid,
+  filterMonth,
+  onFilterMonthChange,
 }) => {
   const todayBs = useMemo(() => getTodayBs(), []);
   const [adminTab, setAdminTab] = useState<AdminTab>('analytics');
@@ -166,6 +172,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [showReportModal, setShowReportModal] = useState(false);
   const [showCsvMenu, setShowCsvMenu] = useState(false);
   const [drillState, setDrillState] = useState<AdminDrillState>(null);
+
+  // filterMonth prop बाट customYear/customMonth sync
+  useEffect(() => {
+    if (!filterMonth) return;
+    const parts = filterMonth.split('-');
+    if (parts.length === 2) {
+      const yr = Number(parts[0]);
+      const mo = Number(parts[1]);
+      if (!Number.isNaN(yr) && !Number.isNaN(mo)) {
+        setCustomYear(yr);
+        setCustomMonth(mo);
+        setDateScope('custom_month');
+      }
+    }
+  }, [filterMonth]);
 
   // Governance state: branch head assignments & user transfer/role editing
   const [branchCandidateByDept, setBranchCandidateByDept] = useState<Record<string, string>>({});
@@ -1439,7 +1460,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <select
                   aria-label="नेपाली वर्ष"
                   value={customYear}
-                  onChange={(event) => setCustomYear(Number(event.target.value))}
+                  onChange={(event) => {
+                    const yr = Number(event.target.value);
+                    setCustomYear(yr);
+                    onFilterMonthChange?.(`${yr}-${String(customMonth).padStart(2, '0')}`);
+                  }}
                   className="px-3 py-2 text-xs font-semibold border border-slate-300 rounded-lg bg-white tabular-nums"
                 >
                   {years.map((year) => (
@@ -1451,7 +1476,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <select
                   aria-label="नेपाली महिना"
                   value={customMonth}
-                  onChange={(event) => setCustomMonth(Number(event.target.value))}
+                  onChange={(event) => {
+                    const mo = Number(event.target.value);
+                    setCustomMonth(mo);
+                    onFilterMonthChange?.(`${customYear}-${String(mo).padStart(2, '0')}`);
+                  }}
                   className="px-3 py-2 text-xs font-semibold border border-slate-300 rounded-lg bg-white"
                 >
                   {NEPALI_MONTHS.map((month, index) => (

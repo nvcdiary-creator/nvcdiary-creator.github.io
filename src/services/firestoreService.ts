@@ -6,10 +6,18 @@ import {
   setDoc,
   updateDoc,
   writeBatch,
+  collection,
+  query,
+  where,
+  orderBy,
+  limit,
+  onSnapshot,
+  Unsubscribe,
 } from 'firebase/firestore';
 import { OperationType, db, handleFirestoreError } from '../firebase';
 import {
   ALL_BRANCHES_SCOPE,
+  AppNotification,
   AttendanceDayType,
   AttendanceLog,
   ComplaintDailyLog,
@@ -302,6 +310,19 @@ export async function submitWorkLogsBatch(logs: WorkLog[]): Promise<void> {
       }
       await batch.commit();
     }
+    // Supervisor लाई notification — एउटा मात्र पठाउँछ (पहिलो draft को supervisorId)
+    const first = drafts[0];
+    if (first.supervisorId) {
+      await createNotification({
+        recipientId: first.supervisorId,
+        senderId: first.userId,
+        senderName: first.employeeName,
+        type: 'log_submitted',
+        title: 'नयाँ कार्य अभिलेख पेश भयो',
+        body: `${first.employeeName} ले ${drafts.length} वटा कार्य अभिलेख समीक्षाका लागि पेश गरेका छन्।`,
+        linkTab: 'sup-reviews',
+      });
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, 'work_logs');
   }
@@ -310,7 +331,8 @@ export async function submitWorkLogsBatch(logs: WorkLog[]): Promise<void> {
 export async function approveWorkLogsBatch(
   logs: WorkLog[],
   supervisorUid: string,
-  supervisorRemarks = ''
+  supervisorRemarks = '',
+  supervisorName = 'सुपरीवेक्षक'
 ): Promise<void> {
   const submitted = logs.filter((l) => l.status === 'submitted');
   if (submitted.length === 0) return;
@@ -338,6 +360,24 @@ export async function approveWorkLogsBatch(
         batch.update(doc(db, 'work_logs', item.id), updatePayload);
       }
       await batch.commit();
+    }
+    // Group by employee — प्रत्येक employee लाई एउटा notification
+    const byEmployee = new Map<string, WorkLog[]>();
+    for (const l of submitted) {
+      const existing = byEmployee.get(l.userId) ?? [];
+      existing.push(l);
+      byEmployee.set(l.userId, existing);
+    }
+    for (const [empId, empLogs] of byEmployee) {
+      await createNotification({
+        recipientId: empId,
+        senderId: supervisorUid,
+        senderName: supervisorName,
+        type: 'log_reviewed',
+        title: 'कार्य अभिलेख स्वीकृत भयो',
+        body: `${supervisorName} ले तपाईंका ${empLogs.length} वटा कार्य अभिलेख स्वीकृत गरे।${cleanSupRemarks ? ` टिप्पणी: ${cleanSupRemarks}` : ''}`,
+        linkTab: 'emp-dashboard',
+      });
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, 'work_logs');
@@ -1116,5 +1156,68 @@ export async function adminAssignBranchHead(input: {
       OperationType.WRITE,
       `branch_supervisors/${department}`
     );
+  }
+}
+
+// ─── In-app Notifications ───────────────────────────────────────────────────
+
+/**
+ * नयाँ notification सिर्जना गर्छ।
+ * submitWorkLogsBatch र approveWorkLogsBatch ले यो call गर्छन्।
+ */
+export async function createNotification(
+  input: Omit<AppNotification, 'id' | 'read' | 'createdAt'>
+): Promise<void> {
+  const id = generateSafeId('notif');
+  try {
+    await setDoc(doc(db, 'notifications', id), {
+      ...input,
+      id,
+      read: false,
+      createdAt: serverTimestamp(),
+    });
+  } catch {
+    // notifications optional — silent fail
+  }
+}
+
+/** recipient को notifications real-time listen गर्छ (अधिकतम ५०) */
+export function subscribeToNotifications(
+  recipientId: string,
+  onChange: (notifications: AppNotification[]) => void
+): Unsubscribe {
+  const q = query(
+    collection(db, 'notifications'),
+    where('recipientId', '==', recipientId),
+    orderBy('createdAt', 'desc'),
+    limit(50)
+  );
+  return onSnapshot(
+    q,
+    (snap) => onChange(snap.docs.map((d) => d.data() as AppNotification)),
+    () => onChange([])
+  );
+}
+
+/** एउटा notification पढिएको चिन्ह */
+export async function markNotificationRead(notifId: string): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'notifications', notifId), { read: true });
+  } catch { /* silent */ }
+}
+
+/** सबै unread notifications पढिएको चिन्ह */
+export async function markAllNotificationsRead(
+  recipientId: string,
+  notifications: AppNotification[]
+): Promise<void> {
+  const unread = notifications.filter((n) => n.recipientId === recipientId && !n.read);
+  if (unread.length === 0) return;
+  const chunks: AppNotification[][] = [];
+  for (let i = 0; i < unread.length; i += 400) chunks.push(unread.slice(i, i + 400));
+  for (const chunk of chunks) {
+    const batch = writeBatch(db);
+    for (const n of chunk) batch.update(doc(db, 'notifications', n.id), { read: true });
+    try { await batch.commit(); } catch { /* silent */ }
   }
 }

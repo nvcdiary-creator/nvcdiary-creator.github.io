@@ -241,3 +241,36 @@ export function generateSafeId(prefix: string): string {
 export function sanitizeString(value: string, maxLength: number): string {
   return value.trim().slice(0, maxLength);
 }
+
+// ─── In-app Notifications ───────────────────────────────────────────────────
+
+export type NotificationType =
+  | 'log_submitted'      // employee ले submit गर्यो → supervisor लाई
+  | 'log_reviewed'       // supervisor ले review गर्यो → employee लाई
+  | 'complaint_submitted'
+  | 'complaint_reviewed'
+  | 'general';
+
+export interface AppNotification {
+  id: string;
+  recipientId: string;    // जसलाई notification जान्छ
+  senderId: string;       // जसले trigger गर्यो
+  senderName: string;
+  type: NotificationType;
+  title: string;          // छोटो शीर्षक (नेपालीमा)
+  body: string;           // विवरण
+  linkTab?: NavTab;       // क्लिक गर्दा जाने tab
+  read: boolean;
+  createdAt?: Timestamp;
+}
+
+export type NavTab =
+  | 'emp-dashboard'
+  | 'emp-logs'
+  | 'emp-complaints'
+  | 'emp-templates'
+  | 'sup-overview'
+  | 'sup-reviews'
+  | 'sup-templates'
+  | 'admin-overview'
+  | 'profile';

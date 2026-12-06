@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { collection, onSnapshot, query, where } from 'firebase/firestore';
+import { HashRouter, useNavigate, useLocation } from 'react-router-dom';
 import { AppShell, NavTab } from './components/AppShell';
 import { AdminDashboard } from './components/AdminDashboard';
 import { ComplaintsView } from './components/ComplaintsView';
@@ -13,8 +14,10 @@ import { TaskTemplatesView } from './components/TaskTemplatesView';
 import { WorkLogView } from './components/WorkLogView';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { OperationType, db, handleFirestoreError } from './firebase';
+import { PwaUpdateBanner } from './components/PwaUpdateBanner';
 import {
   ALL_BRANCHES_SCOPE,
+  AppNotification,
   AttendanceLog,
   ComplaintDailyLog,
   ComplaintJurisdiction,
@@ -23,6 +26,29 @@ import {
   UserProfile,
   WorkLog,
 } from './types';
+import {
+  markAllNotificationsRead,
+  markNotificationRead,
+  subscribeToNotifications,
+} from './services/firestoreService';
+import { NotificationPanel } from './components/NotificationPanel';
+
+/** NavTab ↔ URL hash path mapping */
+const TAB_TO_PATH: Record<NavTab, string> = {
+  'emp-dashboard': '/dashboard',
+  'emp-logs':      '/logs',
+  'emp-complaints': '/complaints',
+  'emp-templates': '/templates',
+  'sup-overview':  '/team',
+  'sup-reviews':   '/reviews',
+  'sup-templates': '/branch-tasks',
+  'admin-overview': '/admin',
+  'profile':       '/profile',
+};
+
+const PATH_TO_TAB: Record<string, NavTab> = Object.fromEntries(
+  Object.entries(TAB_TO_PATH).map(([k, v]) => [v, k as NavTab])
+);
 
 const AuthenticatedWorkspace: React.FC = () => {
   const {
@@ -38,7 +64,26 @@ const AuthenticatedWorkspace: React.FC = () => {
     signOut,
   } = useAuth();
 
+  const navigate = useNavigate();
+  const location = useLocation();
+
+  // URL hash बाट activeTab derive गर्छ
+  const pathToTab = (p: string): NavTab | null => PATH_TO_TAB[p] ?? null;
+  const currentPath = location.pathname || '/dashboard';
+  const tabFromPath = pathToTab(currentPath);
+
   const [activeTab, setActiveTab] = useState<NavTab>('emp-dashboard');
+
+  // URL → state sync (initial + back/forward)
+  useEffect(() => {
+    if (tabFromPath) setActiveTab(tabFromPath);
+  }, [tabFromPath]);
+
+  // Tab click → URL navigate
+  const handleSelectTab = (tab: NavTab) => {
+    setActiveTab(tab);
+    navigate(TAB_TO_PATH[tab]);
+  };
   const [templates, setTemplates] = useState<TaskTemplate[]>([]);
   const [standardTasks, setStandardTasks] = useState<StandardBranchTask[]>([]);
   const [employeeLogs, setEmployeeLogs] = useState<WorkLog[]>([]);
@@ -57,25 +102,53 @@ const AuthenticatedWorkspace: React.FC = () => {
   const [allComplaintLogs, setAllComplaintLogs] = useState<ComplaintDailyLog[]>([]);
   const [dataLoading, setDataLoading] = useState(false);
 
+  // Admin date-range filter — default: current BS year-month
+  const currentBsYearMonth = (() => {
+    const now = new Date();
+    // approximate BS year (Nepal is ~56-57 years ahead of AD)
+    const bsYear = now.getFullYear() + 56;
+    const bsMonth = String(now.getMonth() + 1).padStart(2, '0');
+    return `${bsYear}-${bsMonth}`;
+  })();
+  const [adminFilterMonth, setAdminFilterMonth] = useState<string>(currentBsYearMonth);
+
+  // Notifications
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const [notifPanelOpen, setNotifPanelOpen] = useState(false);
+  const unreadCount = notifications.filter((n) => !n.read).length;
+
+  useEffect(() => {
+    if (!firebaseUser) {
+      setNotifications([]);
+      return;
+    }
+    const unsub = subscribeToNotifications(firebaseUser.uid, setNotifications);
+    return unsub;
+  }, [firebaseUser]);
+
   // Sync the default landing tab when the user's access level is known.
   useEffect(() => {
     if (isAdmin) {
-      setActiveTab('admin-overview');
+      if (!tabFromPath || tabFromPath !== 'admin-overview') {
+        setActiveTab('admin-overview');
+        navigate('/admin', { replace: true });
+      }
       return;
     }
     if (!profile) return;
     setActiveTab((prev) => {
+      let next = prev;
       if (profile.role === 'supervisor' && prev.startsWith('emp-')) {
-        return 'sup-overview';
+        next = 'sup-overview';
+      } else if (profile.role === 'employee' && prev.startsWith('sup-')) {
+        next = 'emp-dashboard';
+      } else if (prev === 'admin-overview') {
+        next = profile.role === 'supervisor' ? 'sup-overview' : 'emp-dashboard';
       }
-      if (profile.role === 'employee' && prev.startsWith('sup-')) {
-        return 'emp-dashboard';
-      }
-      if (prev === 'admin-overview') {
-        return profile.role === 'supervisor' ? 'sup-overview' : 'emp-dashboard';
-      }
-      return prev;
+      if (next !== prev) navigate(TAB_TO_PATH[next], { replace: true });
+      return next;
     });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [profile, isAdmin]);
 
   // Attach only the listeners allowed for the current access level.
@@ -108,6 +181,7 @@ const AuthenticatedWorkspace: React.FC = () => {
         loadedCollections += 1;
         if (loadedCollections >= 6) setDataLoading(false);
       };
+      // users collection — full scan ठीक छ (staff count सानो)
       const unsubscribeUsers = onSnapshot(
         collection(db, 'users'),
         (snap) => {
@@ -123,8 +197,9 @@ const AuthenticatedWorkspace: React.FC = () => {
           handleFirestoreError(error, OperationType.LIST, 'users');
         }
       );
+      // work_logs — adminFilterMonth ले paginate गर्छ
       const unsubscribeLogs = onSnapshot(
-        collection(db, 'work_logs'),
+        query(collection(db, 'work_logs'), where('bsYearMonth', '==', adminFilterMonth)),
         (snap) => {
           setAllLogs(snap.docs.map((item) => item.data() as WorkLog));
           markLoaded();
@@ -134,8 +209,9 @@ const AuthenticatedWorkspace: React.FC = () => {
           handleFirestoreError(error, OperationType.LIST, 'work_logs');
         }
       );
+      // attendance_logs — same month filter
       const unsubscribeAttendance = onSnapshot(
-        collection(db, 'attendance_logs'),
+        query(collection(db, 'attendance_logs'), where('bsYearMonth', '==', adminFilterMonth)),
         (snap) => {
           setAllAttendanceLogs(snap.docs.map((item) => item.data() as AttendanceLog));
           markLoaded();
@@ -145,6 +221,7 @@ const AuthenticatedWorkspace: React.FC = () => {
           handleFirestoreError(error, OperationType.LIST, 'attendance_logs');
         }
       );
+      // jurisdictions — full (reference data, small)
       const unsubscribeJurisdictions = onSnapshot(
         collection(db, 'complaint_jurisdictions'),
         (snap) => {
@@ -158,8 +235,9 @@ const AuthenticatedWorkspace: React.FC = () => {
           handleFirestoreError(error, OperationType.LIST, 'complaint_jurisdictions');
         }
       );
+      // complaint_daily_logs — month filter
       const unsubscribeComplaintLogs = onSnapshot(
-        collection(db, 'complaint_daily_logs'),
+        query(collection(db, 'complaint_daily_logs'), where('bsYearMonth', '==', adminFilterMonth)),
         (snap) => {
           setAllComplaintLogs(
             snap.docs.map((item) => item.data() as ComplaintDailyLog)
@@ -406,14 +484,39 @@ const AuthenticatedWorkspace: React.FC = () => {
         unsubSupStdTasks();
       };
     }
-  }, [firebaseUser, profile, isAdmin]);
+  }, [firebaseUser, profile, isAdmin, adminFilterMonth]);
 
   if (authLoading || (firebaseUser && (profileLoading || adminLoading))) {
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
-        <div className="text-center space-y-2">
-          <div className="w-8 h-8 border-2 border-[#1e3a8a] border-t-transparent rounded-full animate-spin mx-auto" />
-          <p className="text-sm font-medium text-slate-600">प्रणाली लोड हुँदैछ...</p>
+      <div className="min-h-screen bg-slate-50 flex flex-col">
+        {/* top nav skeleton */}
+        <div className="h-1 bg-[#1e3a8a]" />
+        <div className="hidden lg:flex h-16 bg-[#1e3a8a] px-6 items-center gap-4">
+          <div className="w-9 h-9 rounded-full bg-white/20 animate-pulse" />
+          <div className="h-4 w-40 bg-white/20 rounded animate-pulse" />
+        </div>
+        <div className="flex flex-1">
+          <div className="hidden lg:block w-68 bg-[#1e3a8a] p-4 space-y-2">
+            {[1,2,3,4].map(n => (
+              <div key={n} className="h-9 rounded-lg bg-white/10 animate-pulse" />
+            ))}
+          </div>
+          <div className="flex-1 p-6 space-y-6">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              {[1,2,3,4].map(n => (
+                <div key={n} className="rounded-xl border border-slate-200 p-4 space-y-3">
+                  <div className="h-3 w-20 bg-slate-100 rounded animate-pulse" />
+                  <div className="h-6 w-16 bg-slate-100 rounded animate-pulse" />
+                </div>
+              ))}
+            </div>
+            <div className="rounded-xl border border-slate-200 p-5">
+              <div className="h-48 bg-slate-100 rounded animate-pulse" />
+            </div>
+            <div className="text-center pt-4">
+              <p className="text-xs text-slate-400 animate-pulse">प्रणाली लोड हुँदैछ...</p>
+            </div>
+          </div>
         </div>
       </div>
     );
@@ -452,10 +555,23 @@ const AuthenticatedWorkspace: React.FC = () => {
     <AppShell
       profile={workspaceProfile}
       activeTab={activeTab}
-      onSelectTab={setActiveTab}
+      onSelectTab={handleSelectTab}
       onSignOut={signOut}
       isAdmin={isAdmin}
+      unreadCount={unreadCount}
+      onBellClick={() => setNotifPanelOpen((p) => !p)}
     >
+      {notifPanelOpen && (
+        <NotificationPanel
+          notifications={notifications}
+          onClose={() => setNotifPanelOpen(false)}
+          onMarkAllRead={() =>
+            markAllNotificationsRead(firebaseUser.uid, notifications)
+          }
+          onMarkRead={markNotificationRead}
+          onNavigate={handleSelectTab}
+        />
+      )}
       {adminError && (
         <div
           role="alert"
@@ -475,6 +591,8 @@ const AuthenticatedWorkspace: React.FC = () => {
           branchSupervisorIds={branchSupervisorIds}
           loading={dataLoading}
           adminUid={firebaseUser.uid}
+          filterMonth={adminFilterMonth}
+          onFilterMonthChange={setAdminFilterMonth}
         />
       ) : activeTab === 'profile' ? (
         <ProfileSettingsView />
@@ -510,7 +628,7 @@ const AuthenticatedWorkspace: React.FC = () => {
           jurisdictions={employeeJurisdictions}
           dailyLogs={employeeComplaintLogs}
           loading={dataLoading}
-          onGoToWorkLogs={() => setActiveTab('emp-logs')}
+          onGoToWorkLogs={() => handleSelectTab('emp-logs')}
         />
       ) : activeTab === 'emp-logs' ? (
         <WorkLogView
@@ -522,8 +640,8 @@ const AuthenticatedWorkspace: React.FC = () => {
           complaintLogs={employeeComplaintLogs}
           attendanceLogs={employeeAttendanceLogs}
           loading={dataLoading}
-          onNavigateToTemplates={() => setActiveTab('emp-templates')}
-          onNavigateToComplaints={() => setActiveTab('emp-complaints')}
+          onNavigateToTemplates={() => handleSelectTab('emp-templates')}
+          onNavigateToComplaints={() => handleSelectTab('emp-complaints')}
         />
       ) : (
         <EmployeeDashboard
@@ -534,8 +652,8 @@ const AuthenticatedWorkspace: React.FC = () => {
           jurisdictions={employeeJurisdictions}
           complaintLogs={employeeComplaintLogs}
           loading={dataLoading}
-          onGoToLogs={() => setActiveTab('emp-logs')}
-          onGoToComplaints={() => setActiveTab('emp-complaints')}
+          onGoToLogs={() => handleSelectTab('emp-logs')}
+          onGoToComplaints={() => handleSelectTab('emp-complaints')}
         />
       )}
     </AppShell>
@@ -545,9 +663,12 @@ const AuthenticatedWorkspace: React.FC = () => {
 export default function App() {
   return (
     <ErrorBoundary>
-      <AuthProvider>
-        <AuthenticatedWorkspace />
-      </AuthProvider>
+      <HashRouter>
+        <AuthProvider>
+          <PwaUpdateBanner />
+          <AuthenticatedWorkspace />
+        </AuthProvider>
+      </HashRouter>
     </ErrorBoundary>
   );
 }

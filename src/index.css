@@ -4,6 +4,30 @@
   :root {
     --font-sans: 'Mukta', 'Plus Jakarta Sans', 'Noto Sans Devanagari', system-ui, -apple-system, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+    /* ─── NVC Government Design Tokens ─────────────────────────── */
+    /* Primary navy (NVC brand blue) */
+    --color-gov-primary:       #1e3a8a;   /* bg-gov-primary */
+    --color-gov-primary-light: #dbeafe;   /* bg-gov-primary-light */
+    --color-gov-primary-dark:  #1e3070;   /* hover */
+
+    /* Accent red (Nepal flag red) */
+    --color-gov-accent:        #dc2626;   /* bg-gov-accent */
+    --color-gov-accent-light:  #fee2e2;
+
+    /* Semantic status */
+    --color-gov-success:       #059669;   /* balanced / approved */
+    --color-gov-warning:       #d97706;   /* light workload / draft */
+    --color-gov-danger:        #dc2626;   /* overloaded / rejected */
+    --color-gov-info:          #0284c7;   /* submitted / info */
+
+    /* Surface */
+    --color-gov-surface:       #f8fafc;
+    --color-gov-border:        #e2e8f0;
+
+    /* Typography */
+    --color-gov-text:          #0f172a;
+    --color-gov-text-muted:    #64748b;
   }
 
   html {
@@ -13,10 +37,33 @@
 
   body {
     font-family: var(--font-sans);
-    background-color: #f8fafc;
-    color: #0f172a;
+    background-color: var(--color-gov-surface);
+    color: var(--color-gov-text);
   }
 }
+
+/* Tailwind 4 custom utilities — CSS variable backed */
+@utility bg-gov-primary      { background-color: var(--color-gov-primary); }
+@utility text-gov-primary    { color: var(--color-gov-primary); }
+@utility border-gov-primary  { border-color: var(--color-gov-primary); }
+@utility bg-gov-primary-light { background-color: var(--color-gov-primary-light); }
+
+@utility bg-gov-accent       { background-color: var(--color-gov-accent); }
+@utility text-gov-accent     { color: var(--color-gov-accent); }
+@utility border-gov-accent   { border-color: var(--color-gov-accent); }
+
+@utility bg-gov-success      { background-color: var(--color-gov-success); }
+@utility text-gov-success    { color: var(--color-gov-success); }
+@utility bg-gov-warning      { background-color: var(--color-gov-warning); }
+@utility text-gov-warning    { color: var(--color-gov-warning); }
+@utility bg-gov-danger       { background-color: var(--color-gov-danger); }
+@utility text-gov-danger     { color: var(--color-gov-danger); }
+@utility bg-gov-info         { background-color: var(--color-gov-info); }
+@utility text-gov-info       { color: var(--color-gov-info); }
+
+@utility text-gov-muted      { color: var(--color-gov-text-muted); }
+@utility border-gov          { border-color: var(--color-gov-border); }
+@utility bg-gov-surface      { background-color: var(--color-gov-surface); }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;

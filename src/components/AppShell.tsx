@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   BarChart3,
+  Bell,
   ChevronLeft,
   ChevronRight,
   ClipboardCheck,
@@ -12,20 +13,11 @@ import {
   UserCog,
   X,
 } from 'lucide-react';
-import { UserProfile } from '../types';
+import { NavTab, UserProfile } from '../types';
 import { formatBsDisplay, getTodayBs } from '../utils/nepaliCalendar';
 import { NepalEmblem } from './NepalEmblem';
 
-export type NavTab =
-  | 'emp-dashboard'
-  | 'emp-logs'
-  | 'emp-complaints'
-  | 'emp-templates'
-  | 'sup-overview'
-  | 'sup-reviews'
-  | 'sup-templates'
-  | 'admin-overview'
-  | 'profile';
+export type { NavTab };
 
 interface NavItem {
   id: NavTab;
@@ -40,6 +32,8 @@ interface AppShellProps {
   onSelectTab: (tab: NavTab) => void;
   onSignOut: () => void;
   isAdmin?: boolean;
+  unreadCount?: number;
+  onBellClick?: () => void;
   children: React.ReactNode;
 }
 
@@ -49,6 +43,8 @@ export const AppShell: React.FC<AppShellProps> = ({
   onSelectTab,
   onSignOut,
   isAdmin = false,
+  unreadCount = 0,
+  onBellClick,
   children,
 }) => {
   const [collapsed, setCollapsed] = useState(false);
@@ -222,14 +218,31 @@ export const AppShell: React.FC<AppShellProps> = ({
             <NepalEmblem className="w-7 h-7 shrink-0" />
             <span className="text-sm font-bold truncate">राष्ट्रिय सतर्कता केन्द्र</span>
           </div>
-          <button
-            type="button"
-            onClick={() => setMobileDrawerOpen(true)}
-            aria-label="मेनु खोल्नुहोस्"
-            className="p-2 rounded-lg hover:bg-white/10"
-          >
-            <Menu className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-1">
+            {onBellClick && (
+              <button
+                type="button"
+                onClick={onBellClick}
+                aria-label={`सूचनाहरू${unreadCount > 0 ? ` (${unreadCount} नयाँ)` : ''}`}
+                className="relative p-2 rounded-lg hover:bg-white/10"
+              >
+                <Bell className="w-5 h-5" />
+                {unreadCount > 0 && (
+                  <span className="absolute top-1 right-1 min-w-[14px] h-3.5 flex items-center justify-center rounded-full bg-[#dc2626] text-white text-[9px] font-bold px-0.5">
+                    {unreadCount > 9 ? '9+' : unreadCount}
+                  </span>
+                )}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setMobileDrawerOpen(true)}
+              aria-label="मेनु खोल्नुहोस्"
+              className="p-2 rounded-lg hover:bg-white/10"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+          </div>
         </div>
       </header>
 
@@ -312,6 +325,21 @@ export const AppShell: React.FC<AppShellProps> = ({
 
           <div className="flex items-center gap-6 shrink-0 text-xs text-slate-600">
             <span className="font-medium tabular-nums whitespace-nowrap">{todayBs}</span>
+            {onBellClick && (
+              <button
+                type="button"
+                onClick={onBellClick}
+                aria-label={`सूचनाहरू${unreadCount > 0 ? ` (${unreadCount} नयाँ)` : ''}`}
+                className="relative p-1.5 rounded-lg text-slate-500 hover:text-[#1e3a8a] hover:bg-slate-100 transition-colors"
+              >
+                <Bell className="w-4 h-4" />
+                {unreadCount > 0 && (
+                  <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 flex items-center justify-center rounded-full bg-[#dc2626] text-white text-[10px] font-bold px-0.5">
+                    {unreadCount > 9 ? '9+' : unreadCount}
+                  </span>
+                )}
+              </button>
+            )}
             <span className="font-semibold text-slate-900 whitespace-nowrap">
               {profile.name}
             </span>
