@@ -86,10 +86,14 @@ import {
   classifyCapacityLevel,
   computeWorkloadCapacity,
 } from '../utils/workloadCapacity';
+import { DrillDownDrawer } from './DrillDownDrawer';
+import { DrillPeriodScope, EmployeeDrillDownContent } from './EmployeeDrillDownContent';
+import { JurisdictionDrillDownContent } from './JurisdictionDrillDownContent';
 import { NepaliDatePicker } from './NepaliDatePicker';
 import { OfficialReportData, OfficialReportModal } from './OfficialReportModal';
 import { StandardTasksManager } from './StandardTasksManager';
 import { StatCardItem, StatGrid } from './StatGrid';
+import { JurisdictionPeriodRow } from '../utils/complaintAnalytics';
 
 interface AdminDashboardProps {
   users: UserProfile[];
@@ -127,6 +131,13 @@ type DateScope =
   | 'quarter'
   | 'all';
 type AdminTab = 'analytics' | 'governance' | 'templates';
+type AdminAnalyticsTab = 'summary' | 'workload' | 'complaints';
+
+type AdminDrillState =
+  | { kind: 'branch'; department: string }
+  | { kind: 'employee'; employee: UserProfile; fromBranch?: string }
+  | { kind: 'jurisdiction'; row: JurisdictionPeriodRow }
+  | null;
 
 export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   users,
@@ -141,6 +152,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 }) => {
   const todayBs = useMemo(() => getTodayBs(), []);
   const [adminTab, setAdminTab] = useState<AdminTab>('analytics');
+  const [analyticsTab, setAnalyticsTab] = useState<AdminAnalyticsTab>('summary');
+  const [workloadSearch, setWorkloadSearch] = useState('');
   const [dateScope, setDateScope] = useState<DateScope>('month');
   const [anchorBsDate, setAnchorBsDate] = useState(todayBs);
   const [customYear, setCustomYear] = useState(Number(todayBs.slice(0, 4)));
@@ -152,6 +165,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [selectedEmployeeId, setSelectedEmployeeId] = useState('all');
   const [showReportModal, setShowReportModal] = useState(false);
   const [showCsvMenu, setShowCsvMenu] = useState(false);
+  const [drillState, setDrillState] = useState<AdminDrillState>(null);
 
   // Governance state: branch head assignments & user transfer/role editing
   const [branchCandidateByDept, setBranchCandidateByDept] = useState<Record<string, string>>({});
@@ -600,24 +614,32 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         value: `${toNepaliDigits(visibleUsers.filter((user) => user.role === 'employee').length)} जना`,
         detail: 'छनोटमा रहेका कर्मचारी',
         emphasis: 'navy',
+        onClick: () => setAnalyticsTab('workload'),
+        actionHint: 'सूची हेर्नुहोस्',
       },
       {
-        label: 'सुपरीवेक्षक',
-        value: `${toNepaliDigits(visibleUsers.filter((user) => user.role === 'supervisor').length)} जना`,
-        detail: 'छनोटमा रहेका सुपरीवेक्षक',
+        label: 'सुपरीवेक्षक / शाखा',
+        value: `${toNepaliDigits(NVC_DEPARTMENTS.length)} शाखा`,
+        detail: `${toNepaliDigits(visibleUsers.filter((user) => user.role === 'supervisor').length)} सुपरीवेक्षक`,
         emphasis: 'default',
+        onClick: () => setAnalyticsTab('summary'),
+        actionHint: 'शाखा सारांश',
       },
       {
         label: 'छनोट अवधिको कार्यभार',
         value: `${toNepaliDigits((totalMinutes / 60).toFixed(1))} घण्टा`,
         detail: `${toNepaliDigits(scopedLogs.length)} अभिलेख · ${formatDurationNepali(totalMinutes)}`,
         emphasis: 'crimson',
+        onClick: () => setAnalyticsTab('workload'),
+        actionHint: 'क्षमता विवरण',
       },
       {
-        label: 'समीक्षा बाँकी',
-        value: `${toNepaliDigits(pendingCount)} अभिलेख`,
+        label: 'समीक्षा र उजुरी स्थिति',
+        value: `${toNepaliDigits(pendingCount)} बाँकी`,
         detail: 'सुपरीवेक्षकबाट समीक्षा हुन बाँकी',
         emphasis: pendingCount ? 'amber' : 'emerald',
+        onClick: () => setAnalyticsTab('complaints'),
+        actionHint: 'उजुरी विश्लेषण',
       },
     ];
   }, [visibleUsers, scopedLogs, scopedComplaintLogs]);
@@ -747,6 +769,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         .filter((row) => row.totalMinutes > 0)
         .slice(0, 10)
         .map((row) => ({
+          uid: row.user.uid,
           name: row.user.name,
           hours: Number((row.totalMinutes / 60).toFixed(1)),
           complaintHours: Number((row.complaintMinutes / 60).toFixed(1)),
@@ -755,6 +778,91 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         })),
     [workloadRows]
   );
+
+  const branchSummaryRows = useMemo<BranchCsvRow[]>(() => {
+    return NVC_DEPARTMENTS.map((dept) => {
+      const deptUsers = organizationUsers.filter((u) => u.department === dept);
+      const deptUserIds = new Set(deptUsers.map((u) => u.uid));
+      const headUid = branchSupervisorIds[dept] || '';
+      const headUser = userByUid.get(headUid);
+
+      const branchLogs = logs.filter((l) => {
+        if (!deptUserIds.has(l.userId)) return false;
+        if (periodBounds.startBs && l.bsDate < periodBounds.startBs) return false;
+        if (periodBounds.endBs && l.bsDate > periodBounds.endBs) return false;
+        return true;
+      });
+      const branchEmpRows = workloadRows.filter(
+        (r) => r.user.role === 'employee' && r.user.department === dept
+      );
+      const totalMinutes = branchLogs.reduce((s, l) => s + l.timeSpentMinutes, 0);
+      const expectedMinutes = branchEmpRows.reduce(
+        (s, r) => s + r.capacity.expectedMinutes,
+        0
+      );
+      const utilizationPct =
+        expectedMinutes > 0
+          ? Math.round((totalMinutes / expectedMinutes) * 100)
+          : totalMinutes > 0
+            ? 100
+            : 0;
+
+      const deptJurs = jurisdictions.filter((j) => deptUserIds.has(j.userId));
+      const deptCmpLogs = complaintLogs.filter((c) => deptUserIds.has(c.userId));
+      const breakdown = computeJurisdictionPeriodBreakdown(
+        deptJurs,
+        deptCmpLogs,
+        periodBounds.startBs,
+        periodBounds.endBs
+      );
+      const opening = breakdown.reduce((s, b) => s + b.opening, 0);
+      const receivedComplaints = breakdown.reduce((s, b) => s + b.received, 0);
+      const settledComplaints = breakdown.reduce((s, b) => s + b.settled, 0);
+      const pendingComplaints = breakdown.reduce((s, b) => s + b.closing, 0);
+      const pool = opening + receivedComplaints;
+      const settlementRatePct =
+        pool > 0
+          ? Math.round((settledComplaints / pool) * 100)
+          : settledComplaints > 0
+            ? 100
+            : 0;
+
+      return {
+        department: dept,
+        branchHeadName: headUser?.name || 'तोकिएको छैन',
+        staffCount: deptUsers.length,
+        taskCount: branchLogs.length,
+        totalMinutes,
+        expectedMinutes,
+        utilizationPct,
+        receivedComplaints,
+        settledComplaints,
+        pendingComplaints,
+        settlementRatePct,
+      };
+    });
+  }, [
+    organizationUsers,
+    branchSupervisorIds,
+    userByUid,
+    logs,
+    periodBounds.startBs,
+    periodBounds.endBs,
+    workloadRows,
+    jurisdictions,
+    complaintLogs,
+  ]);
+
+  const filteredWorkloadRows = useMemo(() => {
+    const q = workloadSearch.trim().toLowerCase();
+    if (!q) return workloadRows;
+    return workloadRows.filter(
+      (r) =>
+        r.user.name.toLowerCase().includes(q) ||
+        r.user.designation.toLowerCase().includes(q) ||
+        r.user.department.toLowerCase().includes(q)
+    );
+  }, [workloadRows, workloadSearch]);
 
   const periodLabel = periodBounds.label;
 
@@ -892,69 +1000,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   };
 
   const handleExportBranchSummaryCsv = () => {
-    const branchRows: BranchCsvRow[] = NVC_DEPARTMENTS.map((dept) => {
-      const deptUsers = organizationUsers.filter((u) => u.department === dept);
-      const deptUserIds = new Set(deptUsers.map((u) => u.uid));
-      const headUid = branchSupervisorIds[dept] || '';
-      const headUser = userByUid.get(headUid);
-
-      const branchLogs = logs.filter((l) => {
-        if (!deptUserIds.has(l.userId)) return false;
-        if (periodBounds.startBs && l.bsDate < periodBounds.startBs) return false;
-        if (periodBounds.endBs && l.bsDate > periodBounds.endBs) return false;
-        return true;
-      });
-      const branchEmpRows = workloadRows.filter(
-        (r) => r.user.role === 'employee' && r.user.department === dept
-      );
-      const totalMinutes = branchLogs.reduce((s, l) => s + l.timeSpentMinutes, 0);
-      const expectedMinutes = branchEmpRows.reduce(
-        (s, r) => s + r.capacity.expectedMinutes,
-        0
-      );
-      const utilizationPct =
-        expectedMinutes > 0
-          ? Math.round((totalMinutes / expectedMinutes) * 100)
-          : totalMinutes > 0
-            ? 100
-            : 0;
-
-      const deptJurs = jurisdictions.filter((j) => deptUserIds.has(j.userId));
-      const deptCmpLogs = complaintLogs.filter((c) => deptUserIds.has(c.userId));
-      const breakdown = computeJurisdictionPeriodBreakdown(
-        deptJurs,
-        deptCmpLogs,
-        periodBounds.startBs,
-        periodBounds.endBs
-      );
-      const opening = breakdown.reduce((s, b) => s + b.opening, 0);
-      const receivedComplaints = breakdown.reduce((s, b) => s + b.received, 0);
-      const settledComplaints = breakdown.reduce((s, b) => s + b.settled, 0);
-      const pendingComplaints = breakdown.reduce((s, b) => s + b.closing, 0);
-      const pool = opening + receivedComplaints;
-      const settlementRatePct =
-        pool > 0
-          ? Math.round((settledComplaints / pool) * 100)
-          : settledComplaints > 0
-            ? 100
-            : 0;
-
-      return {
-        department: dept,
-        branchHeadName: headUser?.name || 'तोकिएको छैन',
-        staffCount: deptUsers.length,
-        taskCount: branchLogs.length,
-        totalMinutes,
-        expectedMinutes,
-        utilizationPct,
-        receivedComplaints,
-        settledComplaints,
-        pendingComplaints,
-        settlementRatePct,
-      };
-    });
-
-    exportBranchSummaryCsv(`nvc_branch_summary_${todayBs}`, periodLabel, branchRows);
+    exportBranchSummaryCsv(
+      `nvc_branch_summary_${todayBs}`,
+      periodLabel,
+      branchSummaryRows
+    );
     setShowCsvMenu(false);
   };
 
@@ -1353,13 +1403,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           <div className="inline-flex flex-wrap p-1 bg-slate-100 rounded-lg gap-1">
             {(
               [
-                { id: 'today', label: 'आज' },
-                { id: 'week', label: 'यो हप्ता' },
-                { id: 'month', label: 'यो महिना' },
-                { id: 'custom_month', label: 'नेपाली महिना' },
-                { id: 'fiscal_year', label: 'आर्थिक वर्ष' },
-                { id: 'trimester', label: 'चौमासिक' },
+                { id: 'today', label: 'दैनिक' },
+                { id: 'week', label: 'साप्ताहिक' },
+                { id: 'month', label: 'मासिक' },
                 { id: 'quarter', label: 'त्रैमासिक' },
+                { id: 'trimester', label: 'चौमासिक' },
+                { id: 'fiscal_year', label: 'आर्थिक वर्ष' },
+                { id: 'custom_month', label: 'नेपाली महिना' },
                 { id: 'all', label: 'सबै अवधि' },
               ] as const
             ).map((scope) => (
@@ -1577,392 +1627,617 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
       <StatGrid items={statItems} />
 
-      <div className="space-y-4">
-        <div className="flex items-center gap-2">
-          <Scale className="w-4 h-4 text-[#1e3a8a]" />
-          <h3 className="text-base font-bold text-slate-900">
-            समग्र उजुरी छानविन तथा फर्छ्यौट विश्लेषण
-          </h3>
+      {/* Progressive Analytics Sub-Tabs */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
+        <div className="inline-flex flex-wrap p-1 bg-slate-100 rounded-lg gap-1">
+          <button
+            type="button"
+            onClick={() => setAnalyticsTab('summary')}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              analyticsTab === 'summary'
+                ? 'bg-white text-[#1e3a8a] shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <Building2 className="w-3.5 h-3.5" />
+            <span>शाखागत सारांश ({toNepaliDigits(NVC_DEPARTMENTS.length)})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setAnalyticsTab('workload')}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              analyticsTab === 'workload'
+                ? 'bg-white text-[#1e3a8a] shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <Users className="w-3.5 h-3.5" />
+            <span>कर्मचारी कार्यबोझ र क्षमता ({toNepaliDigits(workloadRows.length)})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setAnalyticsTab('complaints')}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              analyticsTab === 'complaints'
+                ? 'bg-white text-[#1e3a8a] shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <Scale className="w-3.5 h-3.5" />
+            <span>उजुरी र निकाय विश्लेषण ({toNepaliDigits(complaintSummary.currentPending)})</span>
+          </button>
         </div>
-        <StatGrid items={complaintStatItems} />
+
+        <p className="text-[11px] text-slate-500">
+          शाखा, कर्मचारी, चार्ट बार वा निकायमा क्लिक गरी Drill-Down विवरण हेर्नुहोस्।
+        </p>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <section className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-5">
-          <div className="flex items-center gap-2 mb-4">
-            <Clock3 className="w-4 h-4 text-[#1e3a8a]" />
-            <div>
-              <h3 className="text-sm font-semibold text-slate-900">सबैभन्दा बढी अभिलेखित कार्य समय</h3>
-              <p className="text-xs text-slate-500">
-                नियमित/अन्य कार्य र उजुरी छानविन कार्यको तुलनात्मक समय
-              </p>
+      {analyticsTab === 'summary' && (
+        <div className="space-y-6">
+          {/* 7-Branch Clickable Summary Table */}
+          <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+            <div className="p-5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Building2 className="w-4 h-4 text-[#1e3a8a]" />
+                <div>
+                  <h3 className="text-sm font-semibold text-slate-900">
+                    {toNepaliDigits(NVC_DEPARTMENTS.length)} शाखागत कार्यबोझ र उजुरी सारांश
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    शाखामा क्लिक गर्दा उक्त शाखाका सबै कर्मचारी, कार्यसमय र उजुरी प्रगति खुल्नेछ
+                  </p>
+                </div>
+              </div>
+              {overloadedEmployeesCount > 0 && (
+                <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-50 border border-red-200 text-xs font-semibold text-[#dc2626] shrink-0">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                  <span>{toNepaliDigits(overloadedEmployeesCount)} कर्मचारी अत्यधिक कार्यबोझमा</span>
+                </div>
+              )}
             </div>
-          </div>
-          {loading ? (
-            <div className="h-64 bg-slate-100 rounded-lg animate-pulse" />
-          ) : chartData.length === 0 ? (
-            <div className="h-40 flex items-center justify-center text-sm text-slate-500">
-              यस अवधिमा कार्य विवरण अभिलेख गरिएको छैन।
-            </div>
-          ) : (
-            <div className="h-72 w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart
-                  data={chartData}
-                  layout="vertical"
-                  margin={{ top: 4, right: 24, left: 8, bottom: 4 }}
-                >
-                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" horizontal={false} />
-                  <XAxis type="number" tick={{ fontSize: 11, fill: '#475569' }} />
-                  <YAxis
-                    type="category"
-                    dataKey="name"
-                    width={120}
-                    tick={{ fontSize: 11, fill: '#475569' }}
-                  />
-                  <Tooltip
-                    formatter={(value: unknown, name: unknown) => [
-                      `${value} घण्टा`,
-                      name === 'complaintHours'
-                        ? 'उजुरी छानविन कार्य'
-                        : 'सूचीकृत तथा अन्य कार्य',
-                    ]}
-                    labelFormatter={(label, payload) =>
-                      payload?.[0]?.payload?.role
-                        ? `${String(label)} · ${payload[0].payload.role}`
-                        : String(label)
-                    }
-                    contentStyle={{
-                      borderRadius: '8px',
-                      border: '1px solid #e2e8f0',
-                      fontSize: '12px',
-                    }}
-                  />
-                  <Legend
-                    formatter={(val) =>
-                      val === 'complaintHours'
-                        ? 'उजुरी छानविन कार्य'
-                        : 'सूचीकृत तथा अन्य कार्य'
-                    }
-                    wrapperStyle={{ fontSize: '12px' }}
-                  />
-                  <Bar
-                    dataKey="regularHours"
-                    stackId="total"
-                    fill="#1e3a8a"
-                    radius={[0, 0, 0, 0]}
-                  />
-                  <Bar
-                    dataKey="complaintHours"
-                    stackId="total"
-                    fill="#0f766e"
-                    radius={[0, 4, 4, 0]}
-                  />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          )}
-        </section>
 
-        <section className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-5 flex flex-col">
-          <div className="mb-4">
-            <h3 className="text-sm font-semibold text-slate-900">
-              उजुरी छानविन चरण अनुसार कार्यबोझ
-            </h3>
-            <p className="text-xs text-slate-500">
-              छनोट अवधिमा उजुरी छानविन प्रक्रियाका कार्यहरूमा खर्चिएको समय
-            </p>
-          </div>
-          {loading ? (
-            <div className="h-64 bg-slate-100 rounded-lg animate-pulse" />
-          ) : stageWorkloadData.length === 0 ? (
-            <div className="flex-1 flex items-center justify-center text-sm text-slate-500 py-10">
-              यस अवधिमा उजुरी छानविन कार्य अभिलेख गरिएको छैन।
-            </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 text-slate-500">
-                  <tr>
-                    <th className="px-3 py-2 font-semibold">छानविन कार्य</th>
-                    <th className="px-3 py-2 font-semibold text-right">पटक/थान</th>
-                    <th className="px-3 py-2 font-semibold text-right">समय</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {stageWorkloadData.map((row) => (
-                    <tr key={row.stage}>
-                      <td className="px-3 py-2 font-medium text-slate-800">{row.stage}</td>
-                      <td className="px-3 py-2 text-right tabular-nums text-slate-600">
-                        {toNepaliDigits(row.quantity)}
-                      </td>
-                      <td className="px-3 py-2 text-right tabular-nums font-semibold text-[#0f766e]">
-                        {formatDurationNepali(row.minutes)}
-                      </td>
+            {loading ? (
+              <div className="p-5 space-y-2.5">
+                {[1, 2, 3].map((n) => (
+                  <div key={n} className="h-10 bg-slate-100 rounded animate-pulse" />
+                ))}
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[920px] text-left text-xs">
+                  <thead className="bg-slate-50 text-slate-500">
+                    <tr>
+                      <th className="px-5 py-3 font-semibold">शाखा / शाखा प्रमुख</th>
+                      <th className="px-4 py-3 font-semibold text-right">जनशक्ति · कार्य</th>
+                      <th className="px-4 py-3 font-semibold text-right">समय / मानक</th>
+                      <th className="px-4 py-3 font-semibold">क्षमता (%)</th>
+                      <th className="px-4 py-3 font-semibold text-right">उजुरी (+ / - / बाँकी)</th>
+                      <th className="px-5 py-3 font-semibold text-right">फर्छ्यौट दर</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </section>
-      </div>
-
-      {/* Jurisdiction Breakdown Table */}
-      {jurisdictionPeriodRows.length > 0 && (
-        <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-          <div className="p-5 border-b border-slate-100 flex items-center gap-2">
-            <Scale className="w-4 h-4 text-[#1e3a8a]" />
-            <div>
-              <h3 className="text-sm font-semibold text-slate-900">
-                मन्त्रालय / निकाय / प्रदेश अनुसार उजुरी स्थिति ({periodLabel})
-              </h3>
-              <p className="text-xs text-slate-500">
-                अघिल्लो मौज्दात, थप प्राप्त (+), फर्छ्यौट (-), बाँकी मौज्दात र फर्छ्यौट दर (%)
-              </p>
-            </div>
-          </div>
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[840px] text-left text-xs">
-              <thead className="bg-slate-50 text-slate-500">
-                <tr>
-                  <th className="px-5 py-3 font-semibold">मन्त्रालय / निकाय / प्रदेश</th>
-                  <th className="px-4 py-3 font-semibold">जिम्मेवार कर्मचारी</th>
-                  <th className="px-4 py-3 font-semibold text-right">अघिल्लो मौज्दात</th>
-                  <th className="px-4 py-3 font-semibold text-right">थप प्राप्त (+)</th>
-                  <th className="px-4 py-3 font-semibold text-right">फर्छ्यौट (-)</th>
-                  <th className="px-4 py-3 font-semibold text-right">बाँकी मौज्दात</th>
-                  <th className="px-5 py-3 font-semibold text-right">फर्छ्यौट दर (%)</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-sm">
-                {jurisdictionPeriodRows.map((row) => (
-                  <tr key={row.jurisdiction.id} className="hover:bg-slate-50/70">
-                    <td className="px-5 py-3">
-                      <span className="font-semibold text-slate-900">
-                        {row.jurisdiction.jurisdictionName}
-                      </span>
-                      <span className="ml-2 text-xs text-slate-500">
-                        · {row.jurisdiction.jurisdictionType}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 text-slate-700">{row.jurisdiction.employeeName}</td>
-                    <td className="px-4 py-3 text-right tabular-nums text-slate-600">
-                      {toNepaliDigits(row.opening)}
-                    </td>
-                    <td className="px-4 py-3 text-right tabular-nums text-[#1e3a8a] font-medium">
-                      +{toNepaliDigits(row.received)}
-                    </td>
-                    <td className="px-4 py-3 text-right tabular-nums text-emerald-700 font-medium">
-                      -{toNepaliDigits(row.settled)}
-                    </td>
-                    <td className="px-4 py-3 text-right tabular-nums font-bold text-[#dc2626]">
-                      {toNepaliDigits(row.closing)}
-                    </td>
-                    <td className="px-5 py-3 text-right tabular-nums font-semibold text-emerald-700">
-                      {toNepaliDigits(row.settlementRatePct)}%
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      )}
-
-      {/* Monthly Comparative Complaint Trend Line */}
-      {scopedJurisdictions.length > 0 && monthlyComplaintTrend.length > 0 && (
-        <section className="bg-white border border-slate-200 rounded-xl p-5">
-          <div className="flex items-center gap-2 mb-4">
-            <TrendingUp className="w-4 h-4 text-[#1e3a8a]" />
-            <div>
-              <h3 className="text-sm font-semibold text-slate-900">
-                मासिक उजुरी प्राप्ति, फर्छ्यौट र मौज्दात प्रवृत्ति (Trend Line)
-              </h3>
-              <p className="text-xs text-slate-500">
-                महिनागत रूपमा प्राप्त (+), फर्छ्यौट (-) र बाँकी उजुरी मौज्दातको तुलनात्मक गतिविधि
-              </p>
-            </div>
-          </div>
-          <div className="h-72 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <ComposedChart
-                data={monthlyComplaintTrend}
-                margin={{ top: 8, right: 16, left: -12, bottom: 0 }}
-              >
-                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
-                <XAxis dataKey="monthLabel" tick={{ fontSize: 11, fill: '#475569' }} />
-                <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#475569' }} />
-                <Tooltip
-                  formatter={(value: unknown, name: unknown) => {
-                    if (name === 'received') return [`${toNepaliDigits(Number(value))} उजुरी`, 'थप प्राप्त (+)'];
-                    if (name === 'settled') return [`${toNepaliDigits(Number(value))} उजुरी`, 'फर्छ्यौट (-)'];
-                    if (name === 'closing') return [`${toNepaliDigits(Number(value))} उजुरी`, 'बाँकी मौज्दात (Closing)'];
-                    return [String(value), String(name)];
-                  }}
-                  contentStyle={{
-                    borderRadius: '8px',
-                    border: '1px solid #e2e8f0',
-                    fontSize: '12px',
-                  }}
-                />
-                <Legend
-                  formatter={(val) =>
-                    val === 'received'
-                      ? 'थप प्राप्त (+)'
-                      : val === 'settled'
-                        ? 'फर्छ्यौट (-)'
-                        : 'बाँकी मौज्दात (Closing)'
-                  }
-                  wrapperStyle={{ fontSize: '12px' }}
-                />
-                <Bar dataKey="received" fill="#1e3a8a" radius={[4, 4, 0, 0]} maxBarSize={24} />
-                <Bar dataKey="settled" fill="#15803d" radius={[4, 4, 0, 0]} maxBarSize={24} />
-                <Line
-                  type="monotone"
-                  dataKey="closing"
-                  stroke="#dc2626"
-                  strokeWidth={2.5}
-                  dot={{ r: 3.5, fill: '#dc2626' }}
-                />
-              </ComposedChart>
-            </ResponsiveContainer>
-          </div>
-        </section>
-      )}
-
-      <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-        <div className="p-5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <Users className="w-4 h-4 text-[#1e3a8a]" />
-            <div>
-              <h3 className="text-sm font-semibold text-slate-900">
-                कर्मचारी तथा सुपरीवेक्षक कार्यबोझ क्षमता विवरण
-              </h3>
-              <p className="text-xs text-slate-500">
-                सरकारी कार्यसमय (जाडो ६ घण्टा · गर्मी ७ घण्टा · शुक्रबार ५ घण्टा, बिदा/सार्वजनिक बिदा कटाएर) सँग तुलना र उजुरी प्रगति
-              </p>
-            </div>
-          </div>
-          {overloadedEmployeesCount > 0 && (
-            <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-50 border border-red-200 text-xs font-semibold text-[#dc2626] shrink-0">
-              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-              <span>{toNepaliDigits(overloadedEmployeesCount)} कर्मचारी अत्यधिक कार्यबोझमा</span>
-            </div>
-          )}
-        </div>
-        {loading ? (
-          <div className="p-5 space-y-3">
-            <div className="h-8 bg-slate-100 rounded animate-pulse" />
-            <div className="h-8 bg-slate-100 rounded animate-pulse" />
-            <div className="h-8 bg-slate-100 rounded animate-pulse" />
-          </div>
-        ) : workloadRows.length === 0 ? (
-          <div className="p-8 text-center text-sm text-slate-500">प्रयोगकर्ता विवरण उपलब्ध छैन।</div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[980px] text-left text-xs">
-              <thead className="bg-slate-50 text-slate-500">
-                <tr>
-                  <th className="px-5 py-3 font-semibold">नाम / शाखा</th>
-                  <th className="px-4 py-3 font-semibold">भूमिका</th>
-                  <th className="px-4 py-3 font-semibold text-right">कार्य समय / मानक</th>
-                  <th className="px-4 py-3 font-semibold">कार्यबोझ क्षमता (%)</th>
-                  <th className="px-4 py-3 font-semibold text-right">उजुरी (+ / - / बाँकी)</th>
-                  <th className="px-5 py-3 font-semibold text-right">स्थिति · बिदा/काज</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {workloadRows.map((row) => (
-                  <tr key={row.user.uid} className="text-slate-700 hover:bg-slate-50/70">
-                    <td className="px-5 py-3">
-                      <p className="font-semibold text-slate-900">{row.user.name}</p>
-                      <p className="mt-0.5 text-slate-500">{row.user.department}</p>
-                    </td>
-                    <td className="px-4 py-3">
-                      <div>
-                        {row.user.role === 'supervisor' ? 'सुपरीवेक्षक' : 'कर्मचारी'}
-                      </div>
-                      <div className="mt-0.5 text-[11px] text-slate-500 tabular-nums">
-                        {toNepaliDigits(row.taskCount)} कार्य
-                        {row.user.role === 'supervisor' &&
-                          ` · ${toNepaliDigits(row.teamSize)} मातहत`}
-                      </div>
-                    </td>
-                    <td className="px-4 py-3 text-right tabular-nums">
-                      <div className="font-semibold text-slate-900">
-                        {formatDurationNepali(row.totalMinutes)}
-                      </div>
-                      <div className="text-[11px] text-slate-500">
-                        मानक: {formatDurationNepali(row.capacity.expectedMinutes)}
-                      </div>
-                    </td>
-                    <td className="px-4 py-3 w-52">
-                      <div className="flex items-center gap-2">
-                        <div className="flex-1 h-1.5 bg-slate-100 rounded-full overflow-hidden">
-                          <div
-                            className={`h-full rounded-full ${row.capacity.barClass}`}
-                            style={{
-                              width: `${Math.min(100, row.capacity.utilizationPct)}%`,
-                            }}
-                          />
-                        </div>
-                        <span className="font-bold tabular-nums text-slate-900 w-10 text-right">
-                          {toNepaliDigits(row.capacity.utilizationPct)}%
-                        </span>
-                      </div>
-                      <div className="mt-1">
-                        <span
-                          className={`inline-flex items-center px-2 py-0.5 rounded border text-[10px] font-semibold ${row.capacity.badgeClass}`}
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-sm">
+                    {branchSummaryRows.map((row) => {
+                      const levelMeta = classifyCapacityLevel(
+                        row.utilizationPct,
+                        row.expectedMinutes,
+                        row.totalMinutes
+                      );
+                      return (
+                        <tr
+                          key={row.department}
+                          onClick={() =>
+                            setDrillState({ kind: 'branch', department: row.department })
+                          }
+                          className="hover:bg-blue-50/50 transition-colors cursor-pointer"
                         >
-                          {row.capacity.label}
-                        </span>
-                      </div>
-                    </td>
-                    <td className="px-4 py-3 text-right tabular-nums">
-                      <span className="text-[#1e3a8a]">+{toNepaliDigits(row.complaintsReceived)}</span>
-                      <span className="mx-1 text-slate-400">/</span>
-                      <span className="text-emerald-700">-{toNepaliDigits(row.complaintsSettled)}</span>
-                      <span className="mx-1 text-slate-400">/</span>
-                      <span className="font-bold text-[#dc2626]">
-                        {toNepaliDigits(row.complaintsPending)} बाँकी
-                      </span>
-                    </td>
-                    <td className="px-5 py-3 text-right tabular-nums">
-                      {row.user.role === 'supervisor' ? (
-                        <span className={row.pendingCount ? 'text-amber-700' : 'text-emerald-700'}>
-                          {toNepaliDigits(row.pendingCount)} समीक्षा बाँकी
-                        </span>
-                      ) : (
-                        <span>
-                          {toNepaliDigits(row.reviewedCount)} स्वीकृत · {toNepaliDigits(row.pendingCount)} पेश
-                        </span>
-                      )}
-                      {(row.capacity.leaveDays > 0 ||
-                        row.capacity.kaajDays > 0 ||
-                        row.capacity.holidayDays > 0) && (
-                        <div className="mt-0.5 text-[11px] text-slate-500">
-                          {row.capacity.leaveDays > 0 &&
-                            `बिदा: ${toNepaliDigits(row.capacity.leaveDays)} `}
-                          {row.capacity.kaajDays > 0 &&
-                            `काज: ${toNepaliDigits(row.capacity.kaajDays)} `}
-                          {row.capacity.holidayDays > 0 &&
-                            `सा.बिदा: ${toNepaliDigits(row.capacity.holidayDays)}`}
-                        </div>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
+                          <td className="px-5 py-3">
+                            <div className="font-semibold text-[#1e3a8a] hover:underline">
+                              {row.department}
+                            </div>
+                            <div className="text-xs text-slate-500">
+                              प्रमुख: {row.branchHeadName}
+                            </div>
+                          </td>
+                          <td className="px-4 py-3 text-right tabular-nums text-xs text-slate-700">
+                            <div className="font-semibold">{toNepaliDigits(row.staffCount)} जना</div>
+                            <div className="text-slate-500">{toNepaliDigits(row.taskCount)} कार्य</div>
+                          </td>
+                          <td className="px-4 py-3 text-right tabular-nums text-xs">
+                            <div className="font-semibold text-slate-900">
+                              {formatDurationNepali(row.totalMinutes)}
+                            </div>
+                            <div className="text-slate-500">
+                              मानक: {formatDurationNepali(row.expectedMinutes)}
+                            </div>
+                          </td>
+                          <td className="px-4 py-3 w-44">
+                            <div className="flex items-center gap-2">
+                              <div className="flex-1 h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                                <div
+                                  className={`h-full rounded-full ${levelMeta.barClass}`}
+                                  style={{
+                                    width: `${Math.min(100, row.utilizationPct)}%`,
+                                  }}
+                                />
+                              </div>
+                              <span className="text-xs font-bold tabular-nums text-slate-900 w-10 text-right">
+                                {toNepaliDigits(row.utilizationPct)}%
+                              </span>
+                            </div>
+                          </td>
+                          <td className="px-4 py-3 text-right tabular-nums text-xs whitespace-nowrap">
+                            <span className="text-[#1e3a8a]">+{toNepaliDigits(row.receivedComplaints)}</span>
+                            <span className="mx-1 text-slate-300">/</span>
+                            <span className="text-emerald-700">-{toNepaliDigits(row.settledComplaints)}</span>
+                            <span className="mx-1 text-slate-300">/</span>
+                            <span className="font-bold text-[#dc2626]">
+                              {toNepaliDigits(row.pendingComplaints)}
+                            </span>
+                          </td>
+                          <td className="px-5 py-3 text-right tabular-nums text-xs font-semibold text-emerald-700">
+                            {toNepaliDigits(row.settlementRatePct)}%
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
 
-      <div className="flex items-center gap-2 text-[11px] text-slate-500">
-        <ClipboardCheck className="w-3.5 h-3.5" />
-        कर्मचारीको समय व्यक्तिगत अभिलेखबाट र सुपरीवेक्षकको समय उनको टोलीका अभिलेखबाट देखाइएको छ।
-      </div>
+          {/* Top Recorded Workload Chart (Clickable Bars) */}
+          <section className="bg-white border border-slate-200 rounded-xl p-5">
+            <div className="flex items-center gap-2 mb-4">
+              <Clock3 className="w-4 h-4 text-[#1e3a8a]" />
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900">सबैभन्दा बढी अभिलेखित कार्य समय</h3>
+                <p className="text-xs text-slate-500">
+                  नियमित/अन्य कार्य र उजुरी छानविन कार्यको तुलनात्मक समय (बारमा क्लिक गरी Drill-Down हेर्नुहोस्)
+                </p>
+              </div>
+            </div>
+            {loading ? (
+              <div className="h-64 bg-slate-100 rounded-lg animate-pulse" />
+            ) : chartData.length === 0 ? (
+              <div className="h-40 flex items-center justify-center text-sm text-slate-500">
+                यस अवधिमा कार्य विवरण अभिलेख गरिएको छैन।
+              </div>
+            ) : (
+              <div className="h-72 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart
+                    data={chartData}
+                    layout="vertical"
+                    margin={{ top: 4, right: 24, left: 8, bottom: 4 }}
+                  >
+                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" horizontal={false} />
+                    <XAxis type="number" tick={{ fontSize: 11, fill: '#475569' }} />
+                    <YAxis
+                      type="category"
+                      dataKey="name"
+                      width={120}
+                      tick={{ fontSize: 11, fill: '#475569' }}
+                    />
+                    <Tooltip
+                      formatter={(value: unknown, name: unknown) => [
+                        `${value} घण्टा`,
+                        name === 'complaintHours'
+                          ? 'उजुरी छानविन कार्य'
+                          : 'सूचीकृत तथा अन्य कार्य',
+                      ]}
+                      labelFormatter={(label, payload) =>
+                        payload?.[0]?.payload?.role
+                          ? `${String(label)} · ${payload[0].payload.role}`
+                          : String(label)
+                      }
+                      contentStyle={{
+                        borderRadius: '8px',
+                        border: '1px solid #e2e8f0',
+                        fontSize: '12px',
+                      }}
+                    />
+                    <Legend
+                      formatter={(val) =>
+                        val === 'complaintHours'
+                          ? 'उजुरी छानविन कार्य'
+                          : 'सूचीकृत तथा अन्य कार्य'
+                      }
+                      wrapperStyle={{ fontSize: '12px' }}
+                    />
+                    <Bar
+                      dataKey="regularHours"
+                      stackId="total"
+                      fill="#1e3a8a"
+                      radius={[0, 0, 0, 0]}
+                      className="cursor-pointer"
+                      onClick={(data) => {
+                        const uid = (data as { uid?: string; payload?: { uid?: string } })?.payload?.uid ?? (data as { uid?: string })?.uid;
+                        const matched = uid ? userByUid.get(uid) : undefined;
+                        if (!matched) return;
+                        if (matched.role === 'supervisor') {
+                          setDrillState({ kind: 'branch', department: matched.department });
+                        } else {
+                          setDrillState({ kind: 'employee', employee: matched });
+                        }
+                      }}
+                    />
+                    <Bar
+                      dataKey="complaintHours"
+                      stackId="total"
+                      fill="#0f766e"
+                      radius={[0, 4, 4, 0]}
+                      className="cursor-pointer"
+                      onClick={(data) => {
+                        const uid = (data as { uid?: string; payload?: { uid?: string } })?.payload?.uid ?? (data as { uid?: string })?.uid;
+                        const matched = uid ? userByUid.get(uid) : undefined;
+                        if (!matched) return;
+                        if (matched.role === 'supervisor') {
+                          setDrillState({ kind: 'branch', department: matched.department });
+                        } else {
+                          setDrillState({ kind: 'employee', employee: matched });
+                        }
+                      }}
+                    />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+
+      {analyticsTab === 'workload' && (
+        <div className="space-y-4">
+          <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+            <div className="p-5 border-b border-slate-100 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <Users className="w-4 h-4 text-[#1e3a8a]" />
+                <div>
+                  <h3 className="text-sm font-semibold text-slate-900">
+                    कर्मचारी तथा सुपरीवेक्षक कार्यबोझ क्षमता विवरण
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    कर्मचारीमा क्लिक गर्दा निजको दैनिक, साप्ताहिक, मासिक, त्रैमासिक कार्य तथा उजुरी विवरण खुल्नेछ
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2.5">
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={workloadSearch}
+                    onChange={(e) => setWorkloadSearch(e.target.value)}
+                    placeholder="नाम, पद वा शाखा खोज्नुहोस्..."
+                    className="pl-8 pr-3 py-1.5 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-[#1e3a8a]"
+                  />
+                </div>
+                {overloadedEmployeesCount > 0 && (
+                  <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-50 border border-red-200 text-xs font-semibold text-[#dc2626] shrink-0">
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                    <span>{toNepaliDigits(overloadedEmployeesCount)} अत्यधिक कार्यबोझमा</span>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {loading ? (
+              <div className="p-5 space-y-3">
+                <div className="h-8 bg-slate-100 rounded animate-pulse" />
+                <div className="h-8 bg-slate-100 rounded animate-pulse" />
+                <div className="h-8 bg-slate-100 rounded animate-pulse" />
+              </div>
+            ) : filteredWorkloadRows.length === 0 ? (
+              <div className="p-8 text-center text-sm text-slate-500">
+                फिल्टर अनुसार प्रयोगकर्ता विवरण उपलब्ध छैन।
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[980px] text-left text-xs">
+                  <thead className="bg-slate-50 text-slate-500">
+                    <tr>
+                      <th className="px-5 py-3 font-semibold">नाम / शाखा</th>
+                      <th className="px-4 py-3 font-semibold">भूमिका</th>
+                      <th className="px-4 py-3 font-semibold text-right">कार्य समय / मानक</th>
+                      <th className="px-4 py-3 font-semibold">कार्यबोझ क्षमता (%)</th>
+                      <th className="px-4 py-3 font-semibold text-right">उजुरी (+ / - / बाँकी)</th>
+                      <th className="px-5 py-3 font-semibold text-right">स्थिति · बिदा/काज</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredWorkloadRows.map((row) => (
+                      <tr
+                        key={row.user.uid}
+                        onClick={() => {
+                          if (row.user.role === 'supervisor') {
+                            setDrillState({ kind: 'branch', department: row.user.department });
+                          } else {
+                            setDrillState({ kind: 'employee', employee: row.user });
+                          }
+                        }}
+                        className="text-slate-700 hover:bg-blue-50/50 transition-colors cursor-pointer"
+                      >
+                        <td className="px-5 py-3">
+                          <p className="font-semibold text-[#1e3a8a] hover:underline">
+                            {row.user.name}
+                          </p>
+                          <p className="mt-0.5 text-slate-500">{row.user.department}</p>
+                        </td>
+                        <td className="px-4 py-3">
+                          <div>
+                            {row.user.role === 'supervisor' ? 'सुपरीवेक्षक' : 'कर्मचारी'}
+                          </div>
+                          <div className="mt-0.5 text-[11px] text-slate-500 tabular-nums">
+                            {toNepaliDigits(row.taskCount)} कार्य
+                            {row.user.role === 'supervisor' &&
+                              ` · ${toNepaliDigits(row.teamSize)} मातहत`}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3 text-right tabular-nums">
+                          <div className="font-semibold text-slate-900">
+                            {formatDurationNepali(row.totalMinutes)}
+                          </div>
+                          <div className="text-[11px] text-slate-500">
+                            मानक: {formatDurationNepali(row.capacity.expectedMinutes)}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3 w-52">
+                          <div className="flex items-center gap-2">
+                            <div className="flex-1 h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                              <div
+                                className={`h-full rounded-full ${row.capacity.barClass}`}
+                                style={{
+                                  width: `${Math.min(100, row.capacity.utilizationPct)}%`,
+                                }}
+                              />
+                            </div>
+                            <span className="font-bold tabular-nums text-slate-900 w-10 text-right">
+                              {toNepaliDigits(row.capacity.utilizationPct)}%
+                            </span>
+                          </div>
+                          <div className="mt-1">
+                            <span
+                              className={`inline-flex items-center px-2 py-0.5 rounded border text-[10px] font-semibold ${row.capacity.badgeClass}`}
+                            >
+                              {row.capacity.label}
+                            </span>
+                          </div>
+                        </td>
+                        <td className="px-4 py-3 text-right tabular-nums">
+                          <span className="text-[#1e3a8a]">+{toNepaliDigits(row.complaintsReceived)}</span>
+                          <span className="mx-1 text-slate-400">/</span>
+                          <span className="text-emerald-700">-{toNepaliDigits(row.complaintsSettled)}</span>
+                          <span className="mx-1 text-slate-400">/</span>
+                          <span className="font-bold text-[#dc2626]">
+                            {toNepaliDigits(row.complaintsPending)} बाँकी
+                          </span>
+                        </td>
+                        <td className="px-5 py-3 text-right tabular-nums">
+                          {row.user.role === 'supervisor' ? (
+                            <span className={row.pendingCount ? 'text-amber-700' : 'text-emerald-700'}>
+                              {toNepaliDigits(row.pendingCount)} समीक्षा बाँकी
+                            </span>
+                          ) : (
+                            <span>
+                              {toNepaliDigits(row.reviewedCount)} स्वीकृत · {toNepaliDigits(row.pendingCount)} पेश
+                            </span>
+                          )}
+                          {(row.capacity.leaveDays > 0 ||
+                            row.capacity.kaajDays > 0 ||
+                            row.capacity.holidayDays > 0) && (
+                            <div className="mt-0.5 text-[11px] text-slate-500">
+                              {row.capacity.leaveDays > 0 &&
+                                `बिदा: ${toNepaliDigits(row.capacity.leaveDays)} `}
+                              {row.capacity.kaajDays > 0 &&
+                                `काज: ${toNepaliDigits(row.capacity.kaajDays)} `}
+                              {row.capacity.holidayDays > 0 &&
+                                `सा.बिदा: ${toNepaliDigits(row.capacity.holidayDays)}`}
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+
+          <div className="flex items-center gap-2 text-[11px] text-slate-500">
+            <ClipboardCheck className="w-3.5 h-3.5" />
+            कर्मचारीमा क्लिक गर्दा व्यक्तिगत कार्य विवरण र सुपरीवेक्षकमा क्लिक गर्दा शाखाको सम्पूर्ण टोली विवरण खुल्छ।
+          </div>
+        </div>
+      )}
+
+      {analyticsTab === 'complaints' && (
+        <div className="space-y-6">
+          <StatGrid items={complaintStatItems} />
+
+          {/* Jurisdiction Breakdown Table (Clickable Drill-Down) */}
+          {jurisdictionPeriodRows.length > 0 && (
+            <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+              <div className="p-5 border-b border-slate-100 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Scale className="w-4 h-4 text-[#1e3a8a]" />
+                  <div>
+                    <h3 className="text-sm font-semibold text-slate-900">
+                      मन्त्रालय / निकाय / प्रदेश अनुसार उजुरी स्थिति ({periodLabel})
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                      निकायमा क्लिक गर्दा दैनिक उजुरी तथा छानविन चरण विवरण खुल्नेछ
+                    </p>
+                  </div>
+                </div>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[840px] text-left text-xs">
+                  <thead className="bg-slate-50 text-slate-500">
+                    <tr>
+                      <th className="px-5 py-3 font-semibold">मन्त्रालय / निकाय / प्रदेश</th>
+                      <th className="px-4 py-3 font-semibold">जिम्मेवार कर्मचारी</th>
+                      <th className="px-4 py-3 font-semibold text-right">अघिल्लो मौज्दात</th>
+                      <th className="px-4 py-3 font-semibold text-right">थप प्राप्त (+)</th>
+                      <th className="px-4 py-3 font-semibold text-right">फर्छ्यौट (-)</th>
+                      <th className="px-4 py-3 font-semibold text-right">बाँकी मौज्दात</th>
+                      <th className="px-5 py-3 font-semibold text-right">फर्छ्यौट दर (%)</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-sm">
+                    {jurisdictionPeriodRows.map((row) => (
+                      <tr
+                        key={row.jurisdiction.id}
+                        onClick={() => setDrillState({ kind: 'jurisdiction', row })}
+                        className="hover:bg-blue-50/50 transition-colors cursor-pointer"
+                      >
+                        <td className="px-5 py-3">
+                          <span className="font-semibold text-[#1e3a8a] hover:underline">
+                            {row.jurisdiction.jurisdictionName}
+                          </span>
+                          <span className="ml-2 text-xs text-slate-500">
+                            · {row.jurisdiction.jurisdictionType}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 text-slate-700">{row.jurisdiction.employeeName}</td>
+                        <td className="px-4 py-3 text-right tabular-nums text-slate-600">
+                          {toNepaliDigits(row.opening)}
+                        </td>
+                        <td className="px-4 py-3 text-right tabular-nums text-[#1e3a8a] font-medium">
+                          +{toNepaliDigits(row.received)}
+                        </td>
+                        <td className="px-4 py-3 text-right tabular-nums text-emerald-700 font-medium">
+                          -{toNepaliDigits(row.settled)}
+                        </td>
+                        <td className="px-4 py-3 text-right tabular-nums font-bold text-[#dc2626]">
+                          {toNepaliDigits(row.closing)}
+                        </td>
+                        <td className="px-5 py-3 text-right tabular-nums font-semibold text-emerald-700">
+                          {toNepaliDigits(row.settlementRatePct)}%
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          )}
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            {/* Monthly Comparative Complaint Trend Line */}
+            {scopedJurisdictions.length > 0 && monthlyComplaintTrend.length > 0 && (
+              <section className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-5">
+                <div className="flex items-center gap-2 mb-4">
+                  <TrendingUp className="w-4 h-4 text-[#1e3a8a]" />
+                  <div>
+                    <h3 className="text-sm font-semibold text-slate-900">
+                      मासिक उजुरी प्राप्ति, फर्छ्यौट र मौज्दात प्रवृत्ति (Trend Line)
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                      महिनागत रूपमा प्राप्त (+), फर्छ्यौट (-) र बाँकी उजुरी मौज्दातको तुलनात्मक गतिविधि
+                    </p>
+                  </div>
+                </div>
+                <div className="h-72 w-full">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <ComposedChart
+                      data={monthlyComplaintTrend}
+                      margin={{ top: 8, right: 16, left: -12, bottom: 0 }}
+                    >
+                      <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
+                      <XAxis dataKey="monthLabel" tick={{ fontSize: 11, fill: '#475569' }} />
+                      <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#475569' }} />
+                      <Tooltip
+                        formatter={(value: unknown, name: unknown) => {
+                          if (name === 'received') return [`${toNepaliDigits(Number(value))} उजुरी`, 'थप प्राप्त (+)'];
+                          if (name === 'settled') return [`${toNepaliDigits(Number(value))} उजुरी`, 'फर्छ्यौट (-)'];
+                          if (name === 'closing') return [`${toNepaliDigits(Number(value))} उजुरी`, 'बाँकी मौज्दात (Closing)'];
+                          return [String(value), String(name)];
+                        }}
+                        contentStyle={{
+                          borderRadius: '8px',
+                          border: '1px solid #e2e8f0',
+                          fontSize: '12px',
+                        }}
+                      />
+                      <Legend
+                        formatter={(val) =>
+                          val === 'received'
+                            ? 'थप प्राप्त (+)'
+                            : val === 'settled'
+                              ? 'फर्छ्यौट (-)'
+                              : 'बाँकी मौज्दात (Closing)'
+                        }
+                        wrapperStyle={{ fontSize: '12px' }}
+                      />
+                      <Bar dataKey="received" fill="#1e3a8a" radius={[4, 4, 0, 0]} maxBarSize={24} />
+                      <Bar dataKey="settled" fill="#15803d" radius={[4, 4, 0, 0]} maxBarSize={24} />
+                      <Line
+                        type="monotone"
+                        dataKey="closing"
+                        stroke="#dc2626"
+                        strokeWidth={2.5}
+                        dot={{ r: 3.5, fill: '#dc2626' }}
+                      />
+                    </ComposedChart>
+                  </ResponsiveContainer>
+                </div>
+              </section>
+            )}
+
+            <section
+              className={`${
+                scopedJurisdictions.length > 0 && monthlyComplaintTrend.length > 0
+                  ? 'lg:col-span-5'
+                  : 'lg:col-span-12'
+              } bg-white border border-slate-200 rounded-xl p-5 flex flex-col`}
+            >
+              <div className="mb-4">
+                <h3 className="text-sm font-semibold text-slate-900">
+                  उजुरी छानविन चरण अनुसार कार्यबोझ
+                </h3>
+                <p className="text-xs text-slate-500">
+                  छनोट अवधिमा उजुरी छानविन प्रक्रियाका कार्यहरूमा खर्चिएको समय
+                </p>
+              </div>
+              {loading ? (
+                <div className="h-64 bg-slate-100 rounded-lg animate-pulse" />
+              ) : stageWorkloadData.length === 0 ? (
+                <div className="flex-1 flex items-center justify-center text-sm text-slate-500 py-10">
+                  यस अवधिमा उजुरी छानविन कार्य अभिलेख गरिएको छैन।
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-50 text-slate-500">
+                      <tr>
+                        <th className="px-3 py-2 font-semibold">छानविन कार्य</th>
+                        <th className="px-3 py-2 font-semibold text-right">पटक/थान</th>
+                        <th className="px-3 py-2 font-semibold text-right">समय</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {stageWorkloadData.map((row) => (
+                        <tr key={row.stage}>
+                          <td className="px-3 py-2 font-medium text-slate-800">{row.stage}</td>
+                          <td className="px-3 py-2 text-right tabular-nums text-slate-600">
+                            {toNepaliDigits(row.quantity)}
+                          </td>
+                          <td className="px-3 py-2 text-right tabular-nums font-semibold text-[#0f766e]">
+                            {formatDurationNepali(row.minutes)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+          </div>
+        </div>
+      )}
         </>
       )}
 
@@ -1972,6 +2247,181 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           onClose={() => setShowReportModal(false)}
         />
       )}
+
+      <DrillDownDrawer
+        open={Boolean(drillState)}
+        onClose={() => setDrillState(null)}
+        backLabel={
+          drillState?.kind === 'employee' && drillState.fromBranch
+            ? `${drillState.fromBranch} मा फर्कनुहोस्`
+            : undefined
+        }
+        onBack={
+          drillState?.kind === 'employee' && drillState.fromBranch
+            ? () =>
+                setDrillState({
+                  kind: 'branch',
+                  department: drillState.fromBranch!,
+                })
+            : undefined
+        }
+        kicker={
+          drillState?.kind === 'branch'
+            ? `शाखागत कार्यबोझ विवरण · ${periodLabel}`
+            : drillState?.kind === 'employee'
+              ? `${drillState.employee.department} · ${drillState.employee.designation}`
+              : drillState?.kind === 'jurisdiction'
+                ? `${drillState.row.jurisdiction.jurisdictionType} · उजुरी छानविन विवरण`
+                : undefined
+        }
+        title={
+          drillState?.kind === 'branch'
+            ? drillState.department
+            : drillState?.kind === 'employee'
+              ? drillState.employee.name
+              : drillState?.kind === 'jurisdiction'
+                ? drillState.row.jurisdiction.jurisdictionName
+                : ''
+        }
+        subtitle={
+          drillState?.kind === 'branch'
+            ? `शाखा प्रमुख: ${
+                userByUid.get(branchSupervisorIds[drillState.department] || '')?.name ||
+                'तोकिएको छैन'
+              }`
+            : drillState?.kind === 'employee'
+              ? 'दैनिक · साप्ताहिक · मासिक · त्रैमासिक कार्य तथा उजुरी विवरण'
+              : drillState?.kind === 'jurisdiction'
+                ? `अवधि: ${periodLabel}`
+                : undefined
+        }
+      >
+        {drillState?.kind === 'branch' && (() => {
+          const dept = drillState.department;
+          const bSummary = branchSummaryRows.find((b) => b.department === dept);
+          const branchMembers = workloadRows.filter((r) => r.user.department === dept);
+          return (
+            <div className="space-y-4">
+              {bSummary && (
+                <section className="bg-white border border-slate-200 rounded-xl p-4 grid grid-cols-2 sm:grid-cols-4 gap-3 tabular-nums">
+                  <div>
+                    <p className="text-[11px] text-slate-500">शाखा जनशक्ति</p>
+                    <p className="text-base font-bold text-slate-900">
+                      {toNepaliDigits(bSummary.staffCount)} जना
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[11px] text-slate-500">कार्य समय / क्षमता</p>
+                    <p className="text-base font-bold text-[#1e3a8a]">
+                      {formatDurationNepali(bSummary.totalMinutes)} ({toNepaliDigits(bSummary.utilizationPct)}%)
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[11px] text-slate-500">उजुरी (+ / -)</p>
+                    <p className="text-base font-bold">
+                      <span className="text-[#1e3a8a]">+{toNepaliDigits(bSummary.receivedComplaints)}</span>
+                      <span className="mx-1 text-slate-300">/</span>
+                      <span className="text-emerald-700">-{toNepaliDigits(bSummary.settledComplaints)}</span>
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[11px] text-slate-500">बाँकी / फर्छ्यौट दर</p>
+                    <p className="text-base font-bold text-[#dc2626]">
+                      {toNepaliDigits(bSummary.pendingComplaints)} ({toNepaliDigits(bSummary.settlementRatePct)}%)
+                    </p>
+                  </div>
+                </section>
+              )}
+
+              <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+                <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between">
+                  <h4 className="text-xs font-semibold text-slate-900">
+                    शाखाका कर्मचारीहरूको कार्यबोझ (कर्मचारीमा क्लिक गरी दैनिक विवरण हेर्नुहोस्)
+                  </h4>
+                </div>
+                {branchMembers.length === 0 ? (
+                  <div className="p-6 text-center text-xs text-slate-500">
+                    यस शाखामा हाल कुनै कर्मचारी दर्ता गरिएको छैन।
+                  </div>
+                ) : (
+                  <div className="divide-y divide-slate-100">
+                    {branchMembers.map((m) => (
+                      <button
+                        key={m.user.uid}
+                        type="button"
+                        onClick={() =>
+                          setDrillState({
+                            kind: 'employee',
+                            employee: m.user,
+                            fromBranch: dept,
+                          })
+                        }
+                        className="w-full text-left px-4 py-3 hover:bg-blue-50/50 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-2 cursor-pointer"
+                      >
+                        <div>
+                          <div className="font-semibold text-sm text-[#1e3a8a] hover:underline">
+                            {m.user.name}
+                          </div>
+                          <div className="text-xs text-slate-500">
+                            {m.user.designation} · {m.user.role === 'supervisor' ? 'सुपरीवेक्षक' : 'कर्मचारी'}
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-3 text-xs tabular-nums">
+                          <span className="font-semibold text-slate-900">
+                            {formatDurationNepali(m.totalMinutes)}
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded border text-[11px] font-semibold ${m.capacity.badgeClass}`}
+                          >
+                            {toNepaliDigits(m.capacity.utilizationPct)}%
+                          </span>
+                          <span className="text-[#dc2626] font-semibold">
+                            बाँकी उजुरी: {toNepaliDigits(m.complaintsPending)}
+                          </span>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </section>
+            </div>
+          );
+        })()}
+
+        {drillState?.kind === 'employee' && (
+          <EmployeeDrillDownContent
+            employee={drillState.employee}
+            workLogs={logs}
+            attendanceLogs={attendanceLogs}
+            jurisdictions={jurisdictions}
+            complaintLogs={complaintLogs}
+            initialScope={
+              dateScope === 'custom_month'
+                ? 'month'
+                : (dateScope as DrillPeriodScope)
+            }
+            initialAnchorDate={
+              dateScope === 'custom_month'
+                ? `${customYear}-${pad2(customMonth)}-01`
+                : anchorBsDate
+            }
+            initialFiscalYear={fiscalYear}
+            initialQuarter={quarter}
+            initialTrimester={trimester}
+          />
+        )}
+
+        {drillState?.kind === 'jurisdiction' && (
+          <JurisdictionDrillDownContent
+            row={drillState.row}
+            workLogs={logs}
+            complaintLogs={complaintLogs}
+            startBs={periodBounds.startBs}
+            endBs={periodBounds.endBs}
+            periodLabel={periodLabel}
+          />
+        )}
+      </DrillDownDrawer>
     </div>
   );
 };
